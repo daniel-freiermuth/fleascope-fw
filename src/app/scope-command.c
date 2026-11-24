@@ -400,7 +400,7 @@ void scope(int sample_length, TriggerEdge edge, TriggerChannel channel, int trig
 
     assert(delay_samples >= -SCOPE_MAX_PRETRIGGER);
 
-    capture_board_claim();
+    capture_board_claim(true);
     if (setup_capture_timer_scope(sample_length) < 0) {
         capture_oc_release();
         return;

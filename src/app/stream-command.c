@@ -137,7 +137,7 @@ static void stop_capture(void) {
 void stream(uint timer_period_ticks, uint averaging, uint bitwidth)
 {
     // Prepare board
-    capture_board_claim();
+    capture_board_claim(false);  // no trigger
     setup_capture_timer(timer_period_ticks);
 
     capture_begin();

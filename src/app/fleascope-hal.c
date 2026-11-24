@@ -343,8 +343,8 @@ scope_initialize(void)
     CNPUB = 0x0080;             // enable pullup only for a0(not AN0)/RB7
 
     // Let the pull-up charge the pin before reading it. Two Nop()s (17 ns)
-    // were not enough when a0 starts at 0 V: scope and stream drive it low as
-    // an output, so a reset or upgrade right after a capture read it as
+    // were not enough when a0 starts at 0 V: scope drives it low as an
+    // output, so a reset or upgrade right after a capture read it as
     // grounded and came up in WinUSB mode, without a serial port. 1 ms is far
     // longer than the pull-up needs. Interrupts are still off here, so delay()
     // busy-waits with the loop count main() just calibrated.
@@ -579,17 +579,24 @@ void capture_begin(void)
     terminal_command_ack_discard();
 }
 
-// Clock, pin and route setup for an analog capture (scope/stream): raise the
-// waiting indicator pin and unroute OC1-OC6 from their output pins while the
-// OCs act as internal ADC triggers. Undone by capture_oc_release().
-void capture_board_claim(void)
+// Clock, pin and route setup for an analog capture: unroute OC1-OC6 from their
+// output pins while the OCs act as internal ADC triggers. With trigger (scope),
+// also make a0-a8 outputs for the post-trigger test pattern and raise the
+// waiting indicator pin. Without (stream), leave a0-a8 alone and clear the
+// waiting pin, which main() lights at boot. Undone by capture_oc_release().
+void capture_board_claim(bool trigger)
 {
     configure_pmd_once();
 
-    declare_scope_pins();
+    if (trigger) {
+        declare_scope_pins();
+    } else {
+        pin_declare(PIN_E2, pin_type_digital_output);
+        pin_declare(PIN_E3, pin_type_digital_output);
+    }
 
-    set_capturing_pin(false);  // we are waiting for trigger
-    set_waiting_pin(true);  // we are waiting for trigger
+    set_capturing_pin(false);
+    set_waiting_pin(trigger);
 
     pin_oc_unroute();
 }
