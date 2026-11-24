@@ -32,6 +32,39 @@ static char tail[BASIC_INPUT_LINE_SIZE];
 // terminal_poll().
 static char echo[BASIC_INPUT_LINE_SIZE*2];
 
+// where the screen's cursor was in the line when echo was last empty
+static int echo_origin;
+
+// a piece of echo did not fit: the rest of the packet's echo is dropped and
+// the line is redrawn by echo_redraw() once the packet is done
+static bool echo_lost;
+
+// queue s[0..n) to be echoed. keys that arrive before terminal_poll() runs
+// can queue more than echo holds; then this piece and every later one is
+// dropped, so the screen never shows a line the command does not hold.
+static void
+echo_addn(const char *s, size_t n)
+{
+    size_t len = strlen(echo);
+
+    if (echo_lost) {
+        return;
+    }
+    if (len + n < sizeof(echo)) {
+        memcpy(echo+len, s, n);
+        echo[len+n] = '\0';
+    } else {
+        echo_lost = true;
+    }
+}
+
+// append s to the pending echo buffer
+static void
+echo_append(const char *s)
+{
+    echo_addn(s, strlen(s));
+}
+
 void
 terminal_print(const byte *buffer, int length)
 {
@@ -92,22 +125,41 @@ static const struct keycode keycodes[] = {
 #define KEY_DELETE  "\033[P"
 #define KEY_CLEAR  "\033[K"
 
-// append s to the pending echo buffer
-static void
-echo_append(const char *s)
-{
-    strcat(echo, s);
-    assert(strlen(echo) < sizeof(echo));
-}
-
 // move the terminal cursor back to column 0 of the command line
 static void
 echo_cursor_home(void)
 {
+    char seq[16];
+
     if (cursor) {
-        sprintf(echo+strlen(echo), KEYS_LEFT, cursor);
-        assert(strlen(echo) < sizeof(echo));
+        snprintf(seq, sizeof(seq), KEYS_LEFT, cursor);
+        echo_append(seq);
         cursor = 0;
+    }
+}
+
+// replace the queued echo with a redraw of the whole line, after echo_lost.
+// none of echo has reached the screen, so it still shows the line as it was
+// at echo_origin. the redraw is at most 5+3+71+5 bytes, so it always fits.
+// end leaves the cursor at the end of the line, as Enter does.
+static void
+echo_redraw(bool end)
+{
+    char seq[16];
+    int len;
+
+    echo[0] = '\0';
+    echo_lost = false;
+    if (echo_origin) {
+        snprintf(seq, sizeof(seq), KEYS_LEFT, echo_origin);
+        echo_append(seq);
+    }
+    echo_append(KEY_CLEAR);
+    echo_append(command);
+    len = (int)strlen(command);
+    if (! end && len != cursor) {
+        snprintf(seq, sizeof(seq), KEYS_LEFT, len-cursor);
+        echo_append(seq);
     }
 }
 
@@ -120,7 +172,7 @@ accumulate(char c)
 {
     int i;
     int n;
-    char *p;
+    char seq[16];
     int orig;
     int again;
 
@@ -202,8 +254,8 @@ accumulate(char c)
                         break;
                     case KEY_END:
                         if ((int)strlen(command) != cursor) {
-                            sprintf(echo+strlen(echo), KEYS_RIGHT, (int)strlen(command)-cursor);
-                            assert(strlen(echo) < sizeof(echo));
+                            snprintf(seq, sizeof(seq), KEYS_RIGHT, (int)strlen(command)-cursor);
+                            echo_append(seq);
                             cursor = (int)strlen(command);
                         }
                         break;
@@ -256,9 +308,7 @@ accumulate(char c)
 
         if (cursor > orig) {
             // print the new characters
-            p = strchr(echo, '\0');
-            strncpy(p, command+orig, (size_t)(cursor-orig));
-            p[cursor-orig] = '\0';
+            echo_addn(command+orig, (size_t)(cursor-orig));
 
             // N.B. the remainder of the line still needs to be reprinted!
             strcpy(tail, command+cursor);
@@ -276,6 +326,7 @@ terminal_receive_internal(byte *buffer, int length)
     int i;
     int j;
     char c;
+    char seq[16];
     static byte term;
 
     led_unknown_progress();
@@ -317,6 +368,9 @@ terminal_receive_internal(byte *buffer, int length)
                 // this is a delayed reprint
                 echo_append(tail);
                 tail[0] = '\0';
+                if (echo_lost) {
+                    echo_redraw(true);
+                }
 
                 if (strcmp(history[HISTWRAP(hist_in-1)], command) != 0) {
                     strcpy(history[hist_in], command);
@@ -345,11 +399,14 @@ terminal_receive_internal(byte *buffer, int length)
 
     // and back the cursor up
     if (strlen(tail)) {
-        sprintf(echo+strlen(echo), KEYS_LEFT, (int)strlen(tail));
-        assert(strlen(echo) < sizeof(echo));
+        snprintf(seq, sizeof(seq), KEYS_LEFT, (int)strlen(tail));
+        echo_append(seq);
     }
 
     tail[0] = '\0';
+    if (echo_lost) {
+        echo_redraw(false);
+    }
 
     return true;
 }
@@ -386,6 +443,7 @@ terminal_command_ack(bool edit)
         printf("%s", command);
         cursor = (int)strlen(command);
     }
+    echo_origin = cursor;
 
     // if we had extra left over from last time...
     if (extra[0]) {
@@ -466,6 +524,7 @@ terminal_poll(void)
     strcpy(copy, echo);
     assert(strlen(copy) < sizeof(copy));
     echo[0] = '\0';
+    echo_origin = cursor;
     splx(x);
 
     if (terminal_echo && copy[0]) {
