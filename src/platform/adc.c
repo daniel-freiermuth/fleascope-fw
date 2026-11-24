@@ -3,11 +3,6 @@
 
 #include "main.h"
 
-void
-adc_sleep(void)
-{
-}
-
 // this function initializes the adc module.
 void
 adc_initialize(void)
