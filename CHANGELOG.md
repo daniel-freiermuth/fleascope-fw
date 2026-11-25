@@ -99,6 +99,15 @@ All notable changes to the firmware are documented here.
   11 characters. `usb_isr` now decides on the template itself; this also stops a probe of an
   unrelated string from being replaced by the serial number when the previous reply left `#`
   there. Covered by string descriptor tests in `test/unit/test_usb.c`.
+- **A class or vendor control request with wLength over 80 no longer overwrites the serial
+  port's endpoint state.** `usb_isr` ran the data stage in EP0's 80-byte buffer for as many
+  bytes as the host asked: an OUT request of 128 bytes wrote its second packet over the
+  interrupt and bulk endpoints that follow it, and an IN request such as
+  GET_ENCAPSULATED_RESPONSE with wLength 255 had the callback clear 255 bytes and sent them
+  back. An IN reply is now at most 80 bytes; an OUT data stage longer than the buffer is
+  received in full, packet by packet into the start of the buffer, and dropped without calling
+  the class or vendor handler, so the status stage still runs and EP0 takes the next request.
+  Covered by the class and vendor request tests in `test/unit/test_usb.c`.
 
 ---
 

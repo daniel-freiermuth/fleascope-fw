@@ -3,8 +3,10 @@
 // (src/platform/usb.c), the only code between the host and every reply:
 // splitting a data stage into packets, truncating it to wLength, ending it
 // with a zero-length packet (0b2bb72), OUT data stages, SET_ADDRESS timing,
-// data toggles, SET_CONFIGURATION, bus reset, and the hostname and serial
-// number patched into the '@' and '#' string descriptor templates.
+// data toggles, SET_CONFIGURATION, bus reset, the hostname and serial
+// number patched into the '@' and '#' string descriptor templates, and
+// class and vendor data stages kept inside EP0's data_buffer whatever
+// wLength the host sends.
 //
 // usb.c is compiled into this test with the USB controller simulated. The
 // test plays the controller and the host: a token uses the buffer descriptor
@@ -637,6 +639,106 @@ test_plain_string_is_not_patched(void)
     TEST_ASSERT_EQUAL_INT(STRING_DESCRIPTOR, reply[1]);
 }
 
+// ---- class and vendor data stages longer than EP0's data_buffer
+
+// the state of the interrupt and bulk endpoints follows EP0's data_buffer in
+// endpoints[]: a data stage that runs past the buffer lands there
+static struct endpoint other_endpoints[ENDPOINTS-1];
+
+static void
+save_other_endpoints(void)
+{
+    memcpy(other_endpoints, endpoints+1, sizeof(other_endpoints));
+}
+
+static void
+assert_other_endpoints_unchanged(void)
+{
+    TEST_ASSERT_EQUAL_MEMORY_MESSAGE(other_endpoints, endpoints+1, sizeof(other_endpoints), "endpoints 1..3 overwritten");
+}
+
+// a class OUT data stage that fills data_buffer exactly still reaches the
+// class callback, whole
+static void
+test_class_out_data_up_to_the_buffer_reaches_the_callback(void)
+{
+    byte command[sizeof(endpoints[0].data_buffer)];
+
+    for (int i = 0; i < (int)sizeof(command); i++) {
+        command[i] = (byte)(i+1);
+    }
+    save_other_endpoints();
+
+    host_setup(0x21, 0x00 /*SEND_ENCAPSULATED_COMMAND*/, 0, 0, sizeof(command));
+    host_out(0, command, PACKET_SIZE);
+    TEST_ASSERT_EQUAL_INT(0, control_calls);
+    host_out(0, command+PACKET_SIZE, sizeof(command)-PACKET_SIZE);
+    TEST_ASSERT_EQUAL_INT(1, control_calls);
+    TEST_ASSERT_EQUAL_INT(sizeof(command), control_length);
+    TEST_ASSERT_EQUAL_MEMORY(command, control_data, sizeof(command));
+
+    status_stage_in();
+    assert_other_endpoints_unchanged();
+}
+
+// a class OUT request with wLength 255: every packet stays in data_buffer,
+// the data the buffer cannot hold is dropped without calling the class
+// callback, the status stage completes and the next request is taken
+static void
+test_class_out_longer_than_the_buffer_is_dropped(void)
+{
+    static const byte coding[7] = { 0x00, 0xc2, 0x01, 0x00, 0, 0, 8 };  // 115200 8N1
+    byte command[255];
+
+    memset(command, 0xee, sizeof(command));
+    save_other_endpoints();
+
+    host_setup(0x21, 0x00 /*SEND_ENCAPSULATED_COMMAND*/, 0, 0, sizeof(command));
+    for (int offset = 0; offset < (int)sizeof(command); offset += PACKET_SIZE) {
+        host_out(0, command+offset, MIN(PACKET_SIZE, (int)sizeof(command)-offset));
+        assert_other_endpoints_unchanged();
+    }
+    TEST_ASSERT_EQUAL_INT(0, control_calls);
+    status_stage_in();
+
+    host_setup(0x21, 0x20 /*SET_LINE_CODING*/, 0, 0, sizeof(coding));
+    host_out(0, coding, sizeof(coding));
+    TEST_ASSERT_EQUAL_INT(1, control_calls);
+    TEST_ASSERT_EQUAL_INT(sizeof(coding), control_length);
+    TEST_ASSERT_EQUAL_MEMORY(coding, control_data, sizeof(coding));
+    status_stage_in();
+    assert_other_endpoints_unchanged();
+}
+
+// cdcacm's GET_ENCAPSULATED_RESPONSE as the release firmware builds it,
+// without its debug assert(length <= 64): it clears all it is given
+static int
+clear_all_given(const struct setup *setup, byte *buffer, int length)
+{
+    (void)setup;
+    control_calls++;
+    control_length = length;
+    memset(buffer, 0, (size_t)length);
+    return length;
+}
+
+// a class IN request with wLength 255: the callback gets no more than
+// data_buffer holds, and the host no more than that back
+static void
+test_class_in_longer_than_the_buffer_stays_in_it(void)
+{
+    control_transfer_cbfn = clear_all_given;
+    save_other_endpoints();
+
+    control_read(0xa1, 0x01 /*GET_ENCAPSULATED_RESPONSE*/, 0, 0, 255);
+
+    assert_other_endpoints_unchanged();
+    TEST_ASSERT_EQUAL_INT(1, control_calls);
+    TEST_ASSERT_EQUAL_INT(sizeof(endpoints[0].data_buffer), control_length);
+    TEST_ASSERT_EQUAL_INT(2, npackets);
+    TEST_ASSERT_EQUAL_INT(sizeof(endpoints[0].data_buffer), nreply);
+}
+
 int
 main(void)
 {
@@ -656,5 +758,8 @@ main(void)
     RUN_TEST(test_product_one_byte_read);
     RUN_TEST(test_serial_length_probe_then_read);
     RUN_TEST(test_plain_string_is_not_patched);
+    RUN_TEST(test_class_out_data_up_to_the_buffer_reaches_the_callback);
+    RUN_TEST(test_class_out_longer_than_the_buffer_is_dropped);
+    RUN_TEST(test_class_in_longer_than_the_buffer_stays_in_it);
     return UNITY_END();
 }
