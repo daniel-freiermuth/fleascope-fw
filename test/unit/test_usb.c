@@ -3,7 +3,8 @@
 // (src/platform/usb.c), the only code between the host and every reply:
 // splitting a data stage into packets, truncating it to wLength, ending it
 // with a zero-length packet (0b2bb72), OUT data stages, SET_ADDRESS timing,
-// data toggles, SET_CONFIGURATION and bus reset.
+// data toggles, SET_CONFIGURATION, bus reset, and the hostname and serial
+// number patched into the '@' and '#' string descriptor templates.
 //
 // usb.c is compiled into this test with the USB controller simulated. The
 // test plays the controller and the host: a token uses the buffer descriptor
@@ -530,6 +531,112 @@ test_bus_reset_detaches_and_rearms_setup(void)
     TEST_ASSERT_EQUAL_MEMORY(device_descriptor, reply, 18);
 }
 
+// ---- the '@' (hostname) and '#' (serial number) string templates
+//
+// USB 2.0 9.4.3 and 9.6.7: the reply to a read of wLength bytes is the first
+// wLength bytes of the descriptor, and bLength (byte 0) is the whole
+// descriptor's length, so a host may read 2 bytes and then bLength bytes
+// (macOS always does; Linux usb_string_sub falls back to it)
+
+#define STRING_MANUFACTURER  1
+#define STRING_PRODUCT       2
+#define STRING_SERIAL        3
+
+// the UTF-16LE string descriptor of s
+static int
+expected_string(const char *s, byte *descriptor)
+{
+    int n;
+
+    n = 2;
+    for (; *s; s++) {
+        descriptor[n++] = (byte)*s;
+        descriptor[n++] = 0;
+    }
+    descriptor[0] = (byte)n;
+    descriptor[1] = STRING_DESCRIPTOR;
+    return n;
+}
+
+// a 2-byte read reports the length of the patched descriptor; reading that
+// many bytes then returns the whole hostname
+static void
+test_product_length_probe_then_read(void)
+{
+    byte expected[256];
+    int length;
+
+    hostname = "a-twenty-char-name-x";
+    length = expected_string(hostname, expected);
+    TEST_ASSERT_EQUAL_INT(42, length);
+
+    get_descriptor(STRING_DESCRIPTOR, STRING_PRODUCT, 2);
+    TEST_ASSERT_EQUAL_INT(2, nreply);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, reply, 2);
+
+    get_descriptor(STRING_DESCRIPTOR, STRING_PRODUCT, reply[0]);
+    TEST_ASSERT_EQUAL_INT(length, nreply);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, reply, length);
+}
+
+// the longest hostname (31 characters) probes as the full 64 bytes
+static void
+test_product_length_probe_of_longest_hostname(void)
+{
+    byte expected[256];
+
+    hostname = "abcdefghijklmnopqrstuvwxyz01234";
+    TEST_ASSERT_EQUAL_INT(64, expected_string(hostname, expected));
+
+    get_descriptor(STRING_DESCRIPTOR, STRING_PRODUCT, 2);
+    TEST_ASSERT_EQUAL_INT(2, nreply);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, reply, 2);
+}
+
+// a 1-byte read is the first byte of the patched descriptor
+static void
+test_product_one_byte_read(void)
+{
+    get_descriptor(STRING_DESCRIPTOR, STRING_PRODUCT, 1);
+    TEST_ASSERT_EQUAL_INT(1, nreply);
+    TEST_ASSERT_EQUAL_INT(2+2*strlen("Flea-Scope"), reply[0]);
+}
+
+// the serial number replaces the '#' template, also in a 2-byte read
+static void
+test_serial_length_probe_then_read(void)
+{
+    byte expected[256];
+    int length;
+
+    length = expected_string(usb_serial, expected);
+    TEST_ASSERT_EQUAL_INT(50, length);
+
+    get_descriptor(STRING_DESCRIPTOR, STRING_SERIAL, 2);
+    TEST_ASSERT_EQUAL_INT(2, nreply);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, reply, 2);
+
+    get_descriptor(STRING_DESCRIPTOR, STRING_SERIAL, reply[0]);
+    TEST_ASSERT_EQUAL_INT(length, nreply);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, reply, length);
+}
+
+// a string without a template is returned as it is, even when the previous
+// reply left '#' where its first character would be
+static void
+test_plain_string_is_not_patched(void)
+{
+    hostname = "#abc";
+    get_descriptor(STRING_DESCRIPTOR, STRING_PRODUCT, 255);
+    TEST_ASSERT_EQUAL_INT(10, nreply);
+    TEST_ASSERT_EQUAL_INT('#', reply[2]);
+
+    get_descriptor(STRING_DESCRIPTOR, STRING_MANUFACTURER, 2);
+    TEST_ASSERT_EQUAL_INT(2, nreply);
+    TEST_ASSERT_EQUAL_INT(54, reply[0]);  // "github.com/rtestardi/pages"
+    TEST_ASSERT_EQUAL_INT(STRING_DESCRIPTOR, reply[1]);
+}
+
 int
 main(void)
 {
@@ -544,5 +651,10 @@ main(void)
     RUN_TEST(test_out_data_stage_over_two_packets_is_handed_over_whole);
     RUN_TEST(test_set_configuration_attaches_cdcacm);
     RUN_TEST(test_bus_reset_detaches_and_rearms_setup);
+    RUN_TEST(test_product_length_probe_then_read);
+    RUN_TEST(test_product_length_probe_of_longest_hostname);
+    RUN_TEST(test_product_one_byte_read);
+    RUN_TEST(test_serial_length_probe_then_read);
+    RUN_TEST(test_plain_string_is_not_patched);
     return UNITY_END();
 }

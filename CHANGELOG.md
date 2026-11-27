@@ -91,6 +91,14 @@ All notable changes to the firmware are documented here.
   144-byte stack array. When the echo would not fit before the main loop sends it, the device
   now drops it and redraws the whole input line instead, so the terminal shows the line that
   Enter runs.
+- **A `hostname` longer than 11 characters is no longer cut short in the USB product string.**
+  A string descriptor read of 1 or 2 bytes (the length probe macOS always sends, and Linux
+  falls back to) decided whether to substitute the hostname or serial number on a byte the read
+  had not copied, so the probe reported the template's length (24 for the product, 52 for the
+  serial number) and the host's follow-up read of that many bytes got only the hostname's first
+  11 characters. `usb_isr` now decides on the template itself; this also stops a probe of an
+  unrelated string from being replaced by the serial number when the previous reply left `#`
+  there. Covered by string descriptor tests in `test/unit/test_usb.c`.
 
 ---
 
