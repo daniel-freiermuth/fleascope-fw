@@ -533,6 +533,12 @@ test_mode(const char *name, bool *var)
     *var = false;
     snprintf(line, sizeof(line), "%s on x", name);
     assert_error_at(line, (int)strlen(name)+4);
+    TEST_ASSERT_FALSE(*var);
+    setUp();
+    *var = true;
+    snprintf(line, sizeof(line), "%s off x", name);
+    assert_error_at(line, (int)strlen(name)+5);
+    TEST_ASSERT_TRUE(*var);
     setUp();
     snprintf(line, sizeof(line), "%s yes", name);
     assert_error_at(line, (int)strlen(name)+1);

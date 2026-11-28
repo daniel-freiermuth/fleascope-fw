@@ -131,18 +131,24 @@ parse_command(const char **text, const char *name)
 static bool
 mode(const char **text, bool *var)
 {
+    bool value;
+
     if (! **text) {
         printf("%s\n", *var ? "on" : "off");
         return true;
     }
     if (parse_word(text, "on")) {
-        *var = true;
+        value = true;
     } else if (parse_word(text, "off")) {
-        *var = false;
+        value = false;
     } else {
         return false;
     }
-    return ! **text;
+    if (**text) {
+        return false;
+    }
+    *var = value;
+    return true;
 }
 
 static bool
