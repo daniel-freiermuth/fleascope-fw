@@ -425,9 +425,10 @@ XXX_SKIP2_XXX:;
                 } else {
                     // host is sending data
                     if (length) {
-                        // we will receive data, TOKEN_OUT(s) will follow
+                        // we will receive data, TOKEN_OUT(s) will follow;
+                        // never armed for more than the host announced
                         endpoints[endpoint].data_length = length;
-                        usb_device_enqueue(0, 0, endpoints[endpoint].data_buffer, endpoints[endpoint].packetsize);
+                        usb_device_enqueue(0, 0, endpoints[endpoint].data_buffer, endpoints[endpoint].data_length);
                     } else {
                         // data transfer is done; put it to our caller!
                         assert(control_transfer_cbfn);
