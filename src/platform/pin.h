@@ -12,22 +12,12 @@ enum pin_assignment {  // XXX -- should we allow skeleton to extend this?
     pin_assignment_max
 };
 
-extern const char * const pin_assignment_names[];
-
 extern byte pin_assignments[pin_assignment_max];
     
 
-// up to 16 bits
 enum pin_type {  // XXX -- should we allow skeleton to extend this?
     pin_type_digital_input,
-    pin_type_digital_output,
-    pin_type_analog_input,
-    pin_type_analog_output,
-    pin_type_uart_input,
-    pin_type_uart_output,
-    pin_type_frequency_output,
-    pin_type_servo_output,
-    pin_type_last
+    pin_type_digital_output
 };
 
 // N.B. pins marked with *** may affect zigflea or other system operation
@@ -59,13 +49,6 @@ enum pin_number {  // skeleton may extend this
 };
 
 #define PIN_MAX  255  // do not change; PIN_MAX/PIN_LAST may not exceed 255!!!
-
-extern int pin_last;
-
-extern const struct pin {
-    const char *name;
-    uint16 pin_type_mask;
-} pins[];  // indexed by pin_number
 
 
 // this function declares a pin variable!

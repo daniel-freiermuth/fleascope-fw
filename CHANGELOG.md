@@ -81,6 +81,10 @@ All notable changes to the firmware are documented here.
   `pin_timer_poll()` sampled from ports A–G every 4 ms in the timer interrupt, plus the
   `msecs_per_debounce` tick that scheduled it. The timer interrupt no longer reads those ports;
   pin register writes and reads are unchanged.
+- The leftover pin metadata in `src/platform/pin.c`/`pin.h`: the `pins[]` name/type-mask table
+  (its only reader was an always-true digital-input check in `pin_clear()`), the analog, UART,
+  frequency and servo values of `enum pin_type`, `pin_last` and `pin_assignment_names[]`.
+  Pin register writes and reads are unchanged.
 - Unused StickOS helpers in `src/platform/util.c`/`util.h`: `write32`, `read32`, `write16`,
   `read16`, `read_n_bytes`, `write_n_bytes`, `byteswap` with the `TF_BIG` macro, `tailtrim`,
   `strncat`, `strstr`, `memcmp`, `isalnum`, `isalpha`, `isupper`, `islower`, and the
