@@ -303,7 +303,7 @@ send_result(uint wait_samples)
 {
     int i;
     int bits;
-    short(* bitsbuffer)[2*128*10] = get_bits_buffer();
+    short(* bitsbuffer)[BITS_BUFFER_SAMPLES] = get_bits_buffer();
     short* adcbuffer = get_adc_buffer();
 
     for (i = (int)wait_samples; (uint)i < wait_samples+SAMPLES+EXTRA; i++) {
