@@ -108,6 +108,13 @@ All notable changes to the firmware are documented here.
   received in full, packet by packet into the start of the buffer, and dropped without calling
   the class or vendor handler, so the status stage still runs and EP0 takes the next request.
   Covered by the class and vendor request tests in `test/unit/test_usb.c`.
+- **A class or vendor OUT request shorter than a packet is received for no more than its
+  wLength.** `usb_isr` armed the first data packet for a full 64 bytes whatever wLength said:
+  a host sending 64 bytes for wLength 10 pushed the received count past wLength, the next
+  packet was armed with a negative length (a 970-byte count) at 64 bytes into EP0's 80-byte
+  buffer, and wrote over the serial port's endpoint state. The first packet is now armed for
+  at most wLength, as every later one already was. Covered by the class and vendor request
+  tests in `test/unit/test_usb.c`.
 
 ---
 

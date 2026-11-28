@@ -710,6 +710,29 @@ test_class_out_longer_than_the_buffer_is_dropped(void)
     assert_other_endpoints_unchanged();
 }
 
+// a class OUT request with wLength shorter than a packet: EP0 is armed for
+// wLength, not a full packet, so a host that sends more than it announced
+// can't push data_offset past data_length and the next packet past
+// data_buffer
+static void
+test_class_out_shorter_than_a_packet_is_armed_for_wlength(void)
+{
+    static const byte command[10] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
+
+    save_other_endpoints();
+
+    host_setup(0x21, 0x00 /*SEND_ENCAPSULATED_COMMAND*/, 0, 0, sizeof(command));
+    TEST_ASSERT_TRUE_MESSAGE(armed(0, 0), "no OUT data stage armed");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(sizeof(command), BD_FLAGS_BC_DEC(current_bd(0, 0)->flags), "OUT data stage armed for more than wLength");
+
+    host_out(0, command, sizeof(command));
+    TEST_ASSERT_EQUAL_INT(1, control_calls);
+    TEST_ASSERT_EQUAL_INT(sizeof(command), control_length);
+    TEST_ASSERT_EQUAL_MEMORY(command, control_data, sizeof(command));
+    status_stage_in();
+    assert_other_endpoints_unchanged();
+}
+
 // cdcacm's GET_ENCAPSULATED_RESPONSE as the release firmware builds it,
 // without its debug assert(length <= 64): it clears all it is given
 static int
@@ -760,6 +783,7 @@ main(void)
     RUN_TEST(test_plain_string_is_not_patched);
     RUN_TEST(test_class_out_data_up_to_the_buffer_reaches_the_callback);
     RUN_TEST(test_class_out_longer_than_the_buffer_is_dropped);
+    RUN_TEST(test_class_out_shorter_than_a_packet_is_armed_for_wlength);
     RUN_TEST(test_class_in_longer_than_the_buffer_stays_in_it);
     return UNITY_END();
 }
