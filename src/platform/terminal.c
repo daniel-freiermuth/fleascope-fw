@@ -163,6 +163,21 @@ echo_redraw(bool end)
     }
 }
 
+// reprint the tail left by an insert and move the cursor back, so the
+// screen shows the whole line before the next key acts on it
+static void
+echo_tail(void)
+{
+    char seq[16];
+
+    if (tail[0]) {
+        echo_append(tail);
+        snprintf(seq, sizeof(seq), KEYS_LEFT, (int)strlen(tail));
+        echo_append(seq);
+        tail[0] = '\0';
+    }
+}
+
 // this function implements the command line editing functionality
 // of the console, by accumulating one character at a time from the
 // console.
@@ -179,6 +194,7 @@ accumulate(char c)
     assert(gpl() >= SPL_USB || gpl() >= SPL_IRQ4);
 
     if (c == '\003' || c == '\025') { // Clear line on ctrl-c or ctrl-u.
+        echo_tail();
         echo_cursor_home();
         echo_append(KEY_CLEAR);
         command[0] = '\0';
@@ -202,7 +218,7 @@ accumulate(char c)
                 }
 
                 // full match
-
+                echo_tail();
                 switch (keycodes[i].code) {
                     case KEY_RIGHT:
                         if ((size_t)cursor < strlen(command)) {
@@ -326,7 +342,6 @@ terminal_receive_internal(byte *buffer, int length)
     int i;
     int j;
     char c;
-    char seq[16];
     static byte term;
 
     led_unknown_progress();
@@ -395,15 +410,7 @@ terminal_receive_internal(byte *buffer, int length)
     }
 
     // this is a delayed reprint
-    echo_append(tail);
-
-    // and back the cursor up
-    if (strlen(tail)) {
-        snprintf(seq, sizeof(seq), KEYS_LEFT, (int)strlen(tail));
-        echo_append(seq);
-    }
-
-    tail[0] = '\0';
+    echo_tail();
     if (echo_lost) {
         echo_redraw(false);
     }

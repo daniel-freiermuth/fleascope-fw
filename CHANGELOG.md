@@ -39,6 +39,13 @@ All notable changes to the firmware are documented here.
   data. It now answers like any other missing index. The table walk is
   `usb_string_descriptor_offset()` in `src/platform/usb-calc.h`, covered by
   `test/unit/test_usb_calc.c`.
+- **Line-editing keys after a mid-line insert in the same USB packet edit the line the
+  terminal shows.** The rest of the line after inserted text was reprinted only once the whole
+  packet was processed (or at Enter), so a Left/Right/Home/End, Backspace/Delete, Ctrl-C/Ctrl-U
+  or Up/Down later in the same packet (keys the host buffered while the device was busy, or a
+  paste) was drawn against a screen missing that text: ←←`x`→ after `ab` showed `xbab`, and
+  Ctrl-U or a history recall left a stray `b` behind. The rest of the line is now reprinted
+  before any such key acts on the screen.
 
 ### Removed
 - Unreachable pin modes in `src/platform/pin.c`: `pin_declare`, `pin_set` and `pin_get` handle
