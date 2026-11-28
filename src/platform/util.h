@@ -42,9 +42,6 @@ memmove(void *d,  const void *s, size_t n);
 void *
 memset(void *p,  int d, size_t n);
 
-int
-memcmp(const void *d,  const void *s, size_t n);
-
 size_t
 strlen(const char *s);
 

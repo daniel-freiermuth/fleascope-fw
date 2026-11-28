@@ -184,22 +184,6 @@ memset(void *p,  int d, size_t n)
     return p;
 }
 
-int
-memcmp(const void *d,  const void *s, size_t n)
-{
-    int c;
-    const uint8 *dtemp = d;
-    const uint8 *stemp = s;
-
-    while (n--) {
-        c = *(dtemp++) - *(stemp++);
-        if (c) {
-            return c;
-        }
-    }
-    return 0;
-}
-
 size_t
 strlen(const char *s)
 {
