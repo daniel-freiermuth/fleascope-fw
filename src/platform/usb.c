@@ -49,8 +49,6 @@ byte bulk_in_ep;
 byte bulk_out_ep;
 byte int_ep;
 
-static volatile int usb_isrs;
-
 #if SODEBUG
 volatile bool usb_in_isr;
 static volatile int32 usb_in_ticks;
@@ -234,7 +232,6 @@ usb_isr(void)
 {
     int rv;
 
-    usb_isrs++;
     assert(bdts);
     assert(! usb_in_isr);
     debug_only(usb_in_isr = true);
