@@ -56,6 +56,10 @@ All notable changes to the firmware are documented here.
   every other command that reports a syntax error.
 
 ### Removed
+- The unused `SPL_SERIAL` and the ZigFlea `SPL_IRQ4` interrupt-level macros in
+  `src/platform/util.h`, with their `XXX -- fix all this!!!` comment. `SPL_IRQ4` was only read
+  in a redundant disjunct of an `assert()` in `src/platform/terminal.c` (both macros were 4),
+  which now checks `SPL_USB` alone.
 - Unreachable pin modes in `src/platform/pin.c`: `pin_declare`, `pin_set` and `pin_get` handle
   only digital input and output (every caller passes one of those); the analog, servo,
   frequency and UART branches, the servo-rate and timer-sharing state and the unused
