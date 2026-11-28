@@ -53,10 +53,10 @@ led_timer_poll(void)
 // per digit of value in the given base, starting from top_divisor.
 static
 void
-led_blink_code(int value, int base, int top_divisor)  // NOLINT(misc-no-recursion): led_set(led_red, ...) passes its assert(), so it does not recurse back
+led_blink_code(uint32 value, uint32 base, uint32 top_divisor)  // NOLINT(misc-no-recursion): led_set(led_red, ...) passes its assert(), so it does not recurse back
 {
-    int i;
-    int j;
+    uint32 i;
+    uint32 j;
     int inv;
 
     if (debugger_attached) {
@@ -94,12 +94,12 @@ led_blink_code(int value, int base, int top_divisor)  // NOLINT(misc-no-recursio
 void
 led_line(int line)  // NOLINT(misc-no-recursion): led_set(led_red, ...) passes its assert(), so it does not recurse back
 {
-    led_blink_code(line, 10, 1000);
+    led_blink_code((uint32)line, 10, 1000);
 }
 
 // this function displays a hexadecimal diagnostic code on a LED.
 void
-led_hex(int hex)
+led_hex(uint32 hex)
 {
     led_blink_code(hex, 16, 0x10000000);
 }

@@ -80,13 +80,13 @@
 EXCEPTION_HANDLER
 void _general_exception_context(void)  // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp): name required by XC32 startup code
 {
-    led_hex((int)_CP0_GET_CAUSE());
+    led_hex(_CP0_GET_CAUSE());
 }
 
 EXCEPTION_HANDLER
 void _bootstrap_exception_handler(void)  // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp): name required by XC32 startup code
 {
-    led_hex((int)_CP0_GET_CAUSE());
+    led_hex(_CP0_GET_CAUSE());
 }
 
 uint16 flash_checksum;

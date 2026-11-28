@@ -46,6 +46,11 @@ All notable changes to the firmware are documented here.
   paste) was drawn against a screen missing that text: ←←`x`→ after `ab` showed `xbab`, and
   Ctrl-U or a history recall left a stray `b` behind. The rest of the line is now reprinted
   before any such key acts on the screen.
+- **The exception blink code shows the CP0 Cause register when its bit 31 (BD) is set.** An
+  exception in a branch delay slot made the Cause value negative as an `int`, so `led_hex()`
+  skipped every digit and the LED only alternated without the exception code. `led_hex()` now
+  takes the register as `uint32` and blinks all eight hex digits. Covered by
+  `test/unit/test_led.c`.
 
 ### Removed
 - Unreachable pin modes in `src/platform/pin.c`: `pin_declare`, `pin_set` and `pin_get` handle
