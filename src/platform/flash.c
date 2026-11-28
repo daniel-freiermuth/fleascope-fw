@@ -208,13 +208,6 @@ flash_upgrade_ram(void)
         npages--;
         addr += FLASH_PAGE_SIZE/sizeof(uint32);
     }
-#if SODEBUG
-    addr = (uint32 *)FLASH2_START;
-    npages = FLASH2_BYTES/FLASH_PAGE_SIZE;
-    for (i = 0; i < npages*FLASH_PAGE_SIZE/sizeof(uint32); i++) {
-        //assert_ram(addr[i] == 0xFFFFFFFF);
-    }
-#endif
 
     // and re-flash the boot flash from the staging area
     // flash_write_words()
