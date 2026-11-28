@@ -125,6 +125,12 @@ All notable changes to the firmware are documented here.
   accepts an over-long packet truncated. A host that sends past wLength has the first wLength
   bytes it sent handed to the class or vendor handler, never bytes it did not send.
   Covered by the class and vendor request tests in `test/unit/test_usb.c`.
+- **A crash in a branch delay slot blinks its exception code.** The exception handlers blink
+  the CP0 Cause register with `led_hex()`, which took it as an `int` and skipped every digit
+  below the first nonzero one by a signed comparison. Cause.BD (bit 31), set when the faulting
+  instruction is in a branch delay slot, made the value negative, so no digit was shown and the
+  LED only inverted every 3 s. `led_hex()` now takes a `uint32` and shows all digits from the
+  top one. Covered by `test/unit/test_led.c`.
 
 ---
 
