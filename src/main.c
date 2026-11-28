@@ -111,9 +111,7 @@ main(void)  // NOLINT(misc-use-internal-linkage): we're called directly by start
     LATASET = 0x410;
 
     /* unlock system for clock configuration */
-    SYSKEY = 0x00000000;
-    SYSKEY = 0xAA996655;
-    SYSKEY = 0x556699AA;
+    SYSKEY_UNLOCK();
 
     /* Configure UPLL */
     /* UPOSCEN = UPLL */
@@ -124,7 +122,7 @@ main(void)  // NOLINT(misc-use-internal-linkage): we're called directly by start
     UPLLCON = 0x31f0002;
 
     /* Lock system since done with clock configuration */
-    SYSKEY = 0x33333333;
+    SYSKEY_LOCK();
 
 //#if SODEBUG
     // set clock testpoints
@@ -170,8 +168,7 @@ main(void)  // NOLINT(misc-use-internal-linkage): we're called directly by start
 
     // slow us down
     // N.B. we can't rely on config bits since the bootloader sets them differently
-    SYSKEY = 0xAA996655; // Write Key1 to SYSKEY
-    SYSKEY = 0x556699AA; // Write Key2 to SYSKEY
+    SYSKEY_UNLOCK();
     /* Peripheral Bus 1 is by default enabled, set its divisor */
     PB1DIVbits.PBDIV = 0;
     /* Peripheral Bus 2 is by default enabled, set its divisor */
@@ -182,7 +179,7 @@ main(void)  // NOLINT(misc-use-internal-linkage): we're called directly by start
     PB4DIVbits.PBDIV = 0;
     //PB5DIV = 1;
     //PB6DIV = 3;
-    SYSKEY = 0;
+    SYSKEY = 0;  // relock
 
     bus_frequency = 120000000;
 

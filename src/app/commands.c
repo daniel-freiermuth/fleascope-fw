@@ -288,13 +288,7 @@ static void
 reset(void)
 {
     (void)splx(7);
-    SYSKEY = 0;
-    SYSKEY = 0xAA996655;
-    SYSKEY = 0x556699AA;
-    RSWRSTSET = _RSWRST_SWRST_MASK;
-    while (true) {
-        (void)RSWRST;  // reading RSWRST triggers the reset
-    }
+    SOFTWARE_RESET();
 }
 
 // prints text line by line. printf() turns '\n' into "\r\n" only in the

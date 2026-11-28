@@ -267,13 +267,7 @@ flash_upgrade_ram(void)
 #endif
 
     // reset the MCU
-    SYSKEY = 0;
-    SYSKEY = 0xAA996655;
-    SYSKEY = 0x556699AA;
-    RSWRSTSET = _RSWRST_SWRST_MASK;
-    while (true) {
-        (void)RSWRST;  // reading RSWRST triggers the reset
-    }
+    SOFTWARE_RESET();
 }
 
 // this function downloads a new HEX firmware file to a staging
