@@ -51,7 +51,6 @@ extern byte *const host_flash;
 
 // util.h, timer.h and led.h, as far as the host-built modules use them
 #define SPL_USB  4
-#define SPL_IRQ4  4
 
 int
 gpl(void);

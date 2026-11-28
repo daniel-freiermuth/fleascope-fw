@@ -191,7 +191,7 @@ accumulate(char c)
     int orig;
     int again;
 
-    assert(gpl() >= SPL_USB || gpl() >= SPL_IRQ4);
+    assert(gpl() >= SPL_USB);
 
     if (c == '\003' || c == '\025') { // Clear line on ctrl-c or ctrl-u.
         echo_tail();

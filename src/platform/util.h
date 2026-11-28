@@ -1,10 +1,7 @@
 // *** util.h *********************************************************
 
-// XXX -- fix all this!!!
 #define SPL_PIT0  4  // pit0 isr runs at interrupt level 4
 #define SPL_USB  4  // usb isr runs at interrupt level 4
-#define SPL_IRQ4  4  // irq isr runs at interrupt level 4 (zigflea)
-#define SPL_SERIAL  4  // serial console
 
 // N.B. the usb controller bdt data structures and the usb protocol
 // layers are defined to be little endian, as is the pic32 core.
