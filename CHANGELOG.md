@@ -113,8 +113,11 @@ All notable changes to the firmware are documented here.
   a host sending 64 bytes for wLength 10 pushed the received count past wLength, the next
   packet was armed with a negative length (a 970-byte count) at 64 bytes into EP0's 80-byte
   buffer, and wrote over the serial port's endpoint state. The first packet is now armed for
-  at most wLength, as every later one already was. Covered by the class and vendor request
-  tests in `test/unit/test_usb.c`.
+  at most wLength, as every later one already was, and a received packet counts for no more
+  than it was armed for (a packet, and no more than the rest of wLength), since the controller
+  accepts an over-long packet truncated. A host that sends past wLength has the first wLength
+  bytes it sent handed to the class or vendor handler, never bytes it did not send.
+  Covered by the class and vendor request tests in `test/unit/test_usb.c`.
 
 ---
 
