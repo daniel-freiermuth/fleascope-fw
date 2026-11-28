@@ -139,6 +139,14 @@ All notable changes to the firmware are documented here.
   instruction is in a branch delay slot, made the value negative, so no digit was shown and the
   LED only inverted every 3 s. `led_hex()` now takes a `uint32` and shows all digits from the
   top one. Covered by `test/unit/test_led.c`.
+- **An OUT packet where EP0 waits for a SETUP is dropped, not taken as a forged request.**
+  After an OUT data stage, or a request without one such as SET_CONFIGURATION, `usb_isr` still
+  counted an OUT packet as data stage input. The host's packet lands in the SETUP descriptor,
+  so with wLength already received `usb_isr` called the class or vendor handler again with
+  that packet as its request, and armed an IN status stage in place of the next SETUP. An
+  OUT now counts as data only while the data stage is short of wLength; otherwise it is
+  dropped and the SETUP descriptor armed again. Covered by
+  `test_out_packet_in_place_of_a_setup_is_dropped` in `test/unit/test_usb.c`.
 
 ---
 
