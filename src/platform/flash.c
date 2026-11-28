@@ -37,6 +37,36 @@
     assert_ram(! (NVMCON & NVMCON_WR)); \
     assert_ram(! (NVMCON & (_NVMCON_WRERR_MASK | _NVMCON_LVDERR_MASK)))
 
+// Statement macros for flash_upgrade_ram(), which runs from RAM while program
+// flash is erased and so must not call flash-resident code such as
+// flash_erase_pages(). They use its static addr, npages and (SODEBUG) i.
+#define FLASH_ERASE_PAGES_RAM(start, n) \
+    do { \
+        addr = (uint32 *)(start); \
+        npages = (n); \
+        while (npages) { \
+            NVMADDR = KVA_TO_PA((unsigned int)addr); \
+            FLASH_OPERATION(NVMOP_PAGE_ERASE); \
+            npages--; \
+            addr += FLASH_PAGE_SIZE/sizeof(uint32); \
+        } \
+    } while (0)
+
+// erase, then in SODEBUG builds check every word of the region reads back erased
+#if SODEBUG
+#define FLASH_ERASE_VERIFY_PAGES_RAM(start, n) \
+    do { \
+        FLASH_ERASE_PAGES_RAM(start, n); \
+        addr = (uint32 *)(start); \
+        npages = (n); \
+        for (i = 0; i < npages*FLASH_PAGE_SIZE/sizeof(uint32); i++) { \
+            assert_ram(addr[i] == 0xFFFFFFFF); \
+        } \
+    } while (0)
+#else
+#define FLASH_ERASE_VERIFY_PAGES_RAM(start, n)  FLASH_ERASE_PAGES_RAM(start, n)
+#endif
+
 static
 void
 __attribute__((nomips16))
@@ -160,21 +190,7 @@ flash_upgrade_ram(void)
 
     // erase the program flash
     // flash_erase_pages()
-    addr = (uint32 *)FLASH_START;
-    npages = FLASH_BYTES/2/FLASH_PAGE_SIZE;
-    while (npages) {
-        NVMADDR = KVA_TO_PA((unsigned int)addr);
-        FLASH_OPERATION(NVMOP_PAGE_ERASE);
-        npages--;
-        addr += FLASH_PAGE_SIZE/sizeof(uint32);
-    }
-#if SODEBUG
-    addr = (uint32 *)FLASH_START;
-    npages = FLASH_BYTES/2/FLASH_PAGE_SIZE;
-    for (i = 0; i < npages*FLASH_PAGE_SIZE/sizeof(uint32); i++) {
-        assert_ram(addr[i] == 0xFFFFFFFF);
-    }
-#endif
+    FLASH_ERASE_VERIFY_PAGES_RAM(FLASH_START, FLASH_BYTES/2/FLASH_PAGE_SIZE);
 
     // and re-flash the program flash from the staging area
     // flash_write_words()
@@ -198,23 +214,9 @@ flash_upgrade_ram(void)
     }
 #endif
 
-    // erase the boot flash
+    // erase the boot flash (no erased-check: it is disabled for boot flash)
     // flash_erase_pages()
-    addr = (uint32 *)FLASH2_START;
-    npages = FLASH2_BYTES/FLASH_PAGE_SIZE;
-    while (npages) {
-        NVMADDR = KVA_TO_PA((unsigned int)addr);
-        FLASH_OPERATION(NVMOP_PAGE_ERASE);
-        npages--;
-        addr += FLASH_PAGE_SIZE/sizeof(uint32);
-    }
-#if SODEBUG
-    addr = (uint32 *)FLASH2_START;
-    npages = FLASH2_BYTES/FLASH_PAGE_SIZE;
-    for (i = 0; i < npages*FLASH_PAGE_SIZE/sizeof(uint32); i++) {
-        //assert_ram(addr[i] == 0xFFFFFFFF);
-    }
-#endif
+    FLASH_ERASE_PAGES_RAM(FLASH2_START, FLASH2_BYTES/FLASH_PAGE_SIZE);
 
     // and re-flash the boot flash from the staging area
     // flash_write_words()
@@ -250,21 +252,7 @@ flash_upgrade_ram(void)
 
     // erase the staging area
     // flash_erase_pages(FLASH_BYTES/2, FLASH_BYTES/2/FLASH_PAGE_SIZE)
-    addr = (uint32 *)(FLASH_START+FLASH_BYTES/2);
-    npages = FLASH_BYTES/2/FLASH_PAGE_SIZE;
-    while (npages) {
-        NVMADDR = KVA_TO_PA((unsigned int)addr);
-        FLASH_OPERATION(NVMOP_PAGE_ERASE);
-        npages--;
-        addr += FLASH_PAGE_SIZE/sizeof(uint32);
-    }
-#if SODEBUG
-    addr = (uint32 *)(FLASH_START+FLASH_BYTES/2);
-    npages = FLASH_BYTES/2/FLASH_PAGE_SIZE;
-    for (i = 0; i < npages*FLASH_PAGE_SIZE/sizeof(uint32); i++) {
-        assert_ram(addr[i] == 0xFFFFFFFF);
-    }
-#endif
+    FLASH_ERASE_VERIFY_PAGES_RAM(FLASH_START+FLASH_BYTES/2, FLASH_BYTES/2/FLASH_PAGE_SIZE);
 
     // reset the MCU
     SYSKEY = 0;
