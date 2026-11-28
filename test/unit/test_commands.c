@@ -384,6 +384,13 @@ test_scope_rejects_bad_syntax(void)
     assert_error_at("scope 10 500x", 12);
     setUp();
     assert_error_at("scope x", 6);
+    setUp();
+    // a number ends at a space or the end of the line
+    assert_error_at("scope 10+500", 8);
+    setUp();
+    assert_error_at("scope 10-500", 8);
+    setUp();
+    assert_error_at("scope 10~500", 8);
 }
 
 // ---- stream, digital_stream ------------------------------------------------

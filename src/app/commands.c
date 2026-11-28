@@ -103,7 +103,8 @@ parse_const(const char **text, int *value_out)
             (*text)++;
         }
     }
-    if (overflow) {
+    // a number ends at a space or the end of the line, as a word does
+    if (overflow || ((*text)[0] && (*text)[0] != ' ' && (*text)[0] != '\t')) {
         // the caret goes after the number, as for an out-of-range value
         return false;
     }
