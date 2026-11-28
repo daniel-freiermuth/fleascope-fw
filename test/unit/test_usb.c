@@ -164,7 +164,9 @@ host_in(int endpoint, struct packet *packet)
     complete(endpoint, 1, TOKEN_IN, packet->length);
 }
 
-// sends an OUT packet; returns the data toggle the device armed it with
+// sends an OUT packet; returns the data toggle the device armed it with.
+// A packet longer than the descriptor is written only up to its byte count,
+// but the received length is written back (the worst case for the driver).
 static bool
 host_out(int endpoint, const byte *bytes, int length)
 {
@@ -173,10 +175,9 @@ host_out(int endpoint, const byte *bytes, int length)
 
     TEST_ASSERT_TRUE_MESSAGE(armed(endpoint, 0), "OUT token NAKed");
     bd = current_bd(endpoint, 0);
-    TEST_ASSERT_LESS_OR_EQUAL_INT(BD_FLAGS_BC_DEC(bd->flags), length);
     data1 = bd->flags & BD_FLAGS_DATA;
     if (length) {
-        memcpy(bd->buffer, bytes, (size_t)length);
+        memcpy(bd->buffer, bytes, (size_t)MIN(length, BD_FLAGS_BC_DEC(bd->flags)));
     }
     complete(endpoint, 0, TOKEN_OUT, length);
     return data1;
@@ -483,6 +484,71 @@ test_out_data_stage_over_two_packets_is_handed_over_whole(void)
     TEST_ASSERT_TRUE(status_data1);
 }
 
+// the OUT descriptor armed for the data stage lies inside data_buffer
+static void
+assert_out_bd_in_data_buffer(void)
+{
+    volatile struct bdt *bd;
+
+    bd = current_bd(0, 0);
+    TEST_ASSERT_TRUE(bd->buffer >= endpoints[0].data_buffer);
+    TEST_ASSERT_TRUE(bd->buffer+BD_FLAGS_BC_DEC(bd->flags) <= endpoints[0].data_buffer+sizeof(endpoints[0].data_buffer));
+}
+
+// wLength is the host's: an OUT data stage longer than data_buffer is
+// received only up to its end, never past it into endpoints[1..], even
+// though the host sends a full packet into the descriptor's last 16 bytes
+static void
+test_out_data_stage_longer_than_data_buffer_stops_at_its_end(void)
+{
+    byte command[2*PACKET_SIZE];
+    byte toggle1[2];
+
+    for (int i = 0; i < (int)sizeof(command); i++) {
+        command[i] = (byte)(i+1);
+    }
+    memcpy(toggle1, endpoints[1].toggle, sizeof(toggle1));
+
+    host_setup(0x21, 0x00 /*SEND_ENCAPSULATED_COMMAND*/, 0, 0, 200);
+    assert_out_bd_in_data_buffer();
+    host_out(0, command, PACKET_SIZE);
+    TEST_ASSERT_EQUAL_INT(0, control_calls);
+    assert_out_bd_in_data_buffer();
+
+    host_out(0, command+PACKET_SIZE, PACKET_SIZE);
+    TEST_ASSERT_EQUAL_INT(1, control_calls);
+    TEST_ASSERT_EQUAL_INT(sizeof(endpoints[0].data_buffer), control_length);
+    TEST_ASSERT_EQUAL_MEMORY(command, control_data, sizeof(endpoints[0].data_buffer));
+    TEST_ASSERT_EQUAL_MEMORY(toggle1, endpoints[1].toggle, sizeof(toggle1));
+
+    status_stage_in();
+}
+
+// a class callback that fills all it is offered
+static int
+fill_control(const struct setup *setup, byte *buffer, int length)
+{
+    (void)setup;
+    control_calls++;
+    control_length = length;
+    memset(buffer, 0xa5, (size_t)length);
+    return length;
+}
+
+// an IN request offers the class callback data_buffer, not wLength
+static void
+test_in_request_longer_than_data_buffer_offers_only_data_buffer(void)
+{
+    control_transfer_cbfn = fill_control;
+
+    control_read(0xa1, 0x01 /*GET_ENCAPSULATED_RESPONSE*/, 0, 0, 255);
+
+    TEST_ASSERT_EQUAL_INT(1, control_calls);
+    TEST_ASSERT_EQUAL_INT(sizeof(endpoints[0].data_buffer), control_length);
+    TEST_ASSERT_EQUAL_INT(sizeof(endpoints[0].data_buffer), nreply);
+    TEST_ASSERT_TRUE(status_data1);
+}
+
 static void
 test_set_configuration_attaches_cdcacm(void)
 {
@@ -544,5 +610,7 @@ main(void)
     RUN_TEST(test_out_data_stage_over_two_packets_is_handed_over_whole);
     RUN_TEST(test_set_configuration_attaches_cdcacm);
     RUN_TEST(test_bus_reset_detaches_and_rearms_setup);
+    RUN_TEST(test_out_data_stage_longer_than_data_buffer_stops_at_its_end);
+    RUN_TEST(test_in_request_longer_than_data_buffer_offers_only_data_buffer);
     return UNITY_END();
 }

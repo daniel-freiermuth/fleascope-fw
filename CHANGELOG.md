@@ -91,6 +91,11 @@ All notable changes to the firmware are documented here.
   144-byte stack array. When the echo would not fit before the main loop sends it, the device
   now drops it and redraws the whole input line instead, so the terminal shows the line that
   Enter runs.
+- **Class and vendor USB control requests stay inside the 80-byte EP0 buffer.** Their data
+  stage was sized by the host's wLength alone: in release builds (asserts compiled out) an OUT
+  request longer than 80 bytes was received past the buffer into the other endpoints' state,
+  and an IN request such as GET_ENCAPSULATED_RESPONSE with wLength 255 let cdcacm zero 175
+  bytes past it. The data stage is now limited to the buffer.
 
 ---
 

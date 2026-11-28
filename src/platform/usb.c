@@ -406,6 +406,10 @@ XXX_SKIP2_XXX:;
                 }
             // otherwise, this is a class or vendor command
             } else {
+                // wLength is the host's; the data stage must fit data_buffer
+                if (length > sizeof(endpoints[endpoint].data_buffer)) {
+                    length = sizeof(endpoints[endpoint].data_buffer);
+                }
                 if (setup->requesttype & 0x80/*in*/) {
                     // host wants to receive data, get it from our caller!
                     assert(control_transfer_cbfn);
@@ -472,8 +476,10 @@ XXX_SKIP2_XXX:;
                     }
                 } else {
                     assert(! tx);
-                    // we just received data from the host
-                    endpoints[endpoint].data_offset += bc;
+                    // we just received data from the host; a packet longer than
+                    // the descriptor was truncated to it, so never count past the
+                    // data stage, whatever byte count the controller wrote back
+                    endpoints[endpoint].data_offset += MIN(bc, endpoints[endpoint].data_length-endpoints[endpoint].data_offset);
                     assert(endpoints[endpoint].data_offset <= endpoints[endpoint].data_length);
 
                     // if there's more data to receive...
