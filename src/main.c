@@ -98,7 +98,6 @@ uint32 bus_frequency;
 bool debugger_attached;
 
 // symbols defined by the XC32 linker script and startup code
-extern int (_ebase_address)(void);  // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp): XC32 symbol name
 extern int (_on_bootstrap)(void);  // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp): XC32 symbol name
 
 int
@@ -124,20 +123,14 @@ main(void)  // NOLINT(misc-use-internal-linkage): we're called directly by start
     /* Lock system since done with clock configuration */
     SYSKEY_LOCK();
 
-//#if SODEBUG
     // set clock testpoints
     RPD5R = 0x12;  // REFCLKO4/RD5
     REFO4CON = 0x2009000;  // SYSCLK/2/512
     RPC8R = 0x12;  // REFCLKO3/RC8
     REFO3CON = 0x2009006;  // UPLL/2/512
-//#endif
 
     /* Configure CP0.K0 for optimal performance (cached instruction pre-fetch) */
     __builtin_mtc0(16, 0,(__builtin_mfc0(16, 0) | 0x3));
-
-    //CHECONbits.PERCHEEN = 1;
-    //CHECONbits.DCHEEN = 1;
-    //CHECONbits.ICHEEN = 1;
 
     /* Configure Wait States and Prefetch */
     CHECONbits.PFMWS = 2;
@@ -177,8 +170,6 @@ main(void)  // NOLINT(misc-use-internal-linkage): we're called directly by start
     PB3DIVbits.PBDIV = 0;
     /* Peripheral Bus 4 is by default enabled, set its divisor */
     PB4DIVbits.PBDIV = 0;
-    //PB5DIV = 1;
-    //PB6DIV = 3;
     SYSKEY = 0;  // relock
 
     bus_frequency = 120000000;
