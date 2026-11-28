@@ -312,6 +312,45 @@ test_backspaces_that_overflow_echo_show_the_shortened_line(void)
     host_enters("0123456789abcdefghijklmnopqrst");
 }
 
+// keys after a mid-line insert in the same packet (keys the host buffered
+// while the endpoint was not armed, or a paste) edit the line the terminal
+// shows: the rest of the line is redrawn before they act on the screen
+static void
+test_cursor_keys_after_mid_line_insert_show_the_line(void)
+{
+    start_echoing();
+    host_types("ab");
+    host_types("\033[D\033[Dx\033[C");
+    TEST_ASSERT_EQUAL_STRING("xab", screen);
+    TEST_ASSERT_EQUAL_INT(2, col);
+    host_enters("xab");
+}
+
+static void
+test_ctrl_u_after_mid_line_insert_clears_the_line(void)
+{
+    start_echoing();
+    host_types("ab");
+    host_types("\033[Dx\025");
+    TEST_ASSERT_EQUAL_STRING("", screen);
+    TEST_ASSERT_EQUAL_INT(0, col);
+    host_types("c");
+    host_enters("c");
+}
+
+static void
+test_history_recall_after_mid_line_insert_shows_the_recalled_line(void)
+{
+    start_echoing();
+    host_types("ver");
+    host_enters("ver");
+    host_types("ab");
+    host_types("\033[Dx\033[A");
+    TEST_ASSERT_EQUAL_STRING("ver", screen);
+    TEST_ASSERT_EQUAL_INT(3, col);
+    host_enters("ver");
+}
+
 int
 main(void)
 {
@@ -321,5 +360,8 @@ main(void)
     RUN_TEST(test_pipelined_line_longer_than_previous_is_intact);
     RUN_TEST(test_history_recalls_that_overflow_echo_show_the_recalled_line);
     RUN_TEST(test_backspaces_that_overflow_echo_show_the_shortened_line);
+    RUN_TEST(test_cursor_keys_after_mid_line_insert_show_the_line);
+    RUN_TEST(test_ctrl_u_after_mid_line_insert_clears_the_line);
+    RUN_TEST(test_history_recall_after_mid_line_insert_shows_the_recalled_line);
     return UNITY_END();
 }
