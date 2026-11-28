@@ -185,6 +185,22 @@ host_out(int endpoint, const byte *bytes, int length)
     return data1;
 }
 
+// sends an OUT packet longer than the device armed for, the way the PIC32
+// FRM (DS61126F, section 27) has the controller take it: the data is
+// truncated to the armed byte count, but the packet is accepted; bc is
+// written back as the length on the wire, the worst case for the device
+static void
+host_out_overlong(int endpoint, const byte *bytes, int length)
+{
+    volatile struct bdt *bd;
+
+    TEST_ASSERT_TRUE_MESSAGE(armed(endpoint, 0), "OUT token NAKed");
+    bd = current_bd(endpoint, 0);
+    TEST_ASSERT_GREATER_THAN_INT(BD_FLAGS_BC_DEC(bd->flags), length);
+    memcpy(bd->buffer, bytes, (size_t)BD_FLAGS_BC_DEC(bd->flags));
+    complete(endpoint, 0, TOKEN_OUT, length);
+}
+
 // EP0 is armed for the next SETUP: 8 bytes into setup_buffer, DATA0
 static void
 assert_setup_armed(void)
@@ -733,6 +749,61 @@ test_class_out_shorter_than_a_packet_is_armed_for_wlength(void)
     assert_other_endpoints_unchanged();
 }
 
+// a host that sends more than its wLength in the data stage: the device
+// takes wLength of it, hands that to the class callback and runs the status
+// stage, whatever byte count the controller writes back
+static void
+test_class_out_past_wlength_takes_wlength(void)
+{
+    static const byte coding[7] = { 0x00, 0xc2, 0x01, 0x00, 0, 0, 8 };  // 115200 8N1
+    byte command[PACKET_SIZE];
+
+    for (int i = 0; i < (int)sizeof(command); i++) {
+        command[i] = (byte)(i+1);
+    }
+    save_other_endpoints();
+
+    host_setup(0x21, 0x00 /*SEND_ENCAPSULATED_COMMAND*/, 0, 0, 10);
+    host_out_overlong(0, command, sizeof(command));
+    assert_other_endpoints_unchanged();
+    TEST_ASSERT_EQUAL_INT(1, control_calls);
+    TEST_ASSERT_EQUAL_INT(10, control_length);
+    TEST_ASSERT_EQUAL_MEMORY(command, control_data, 10);
+    status_stage_in();
+
+    host_setup(0x21, 0x20 /*SET_LINE_CODING*/, 0, 0, sizeof(coding));
+    host_out(0, coding, sizeof(coding));
+    TEST_ASSERT_EQUAL_INT(2, control_calls);
+    TEST_ASSERT_EQUAL_MEMORY(coding, control_data, sizeof(coding));
+    status_stage_in();
+    assert_other_endpoints_unchanged();
+}
+
+// a host that sends one packet longer than a full packet in an 80-byte data
+// stage: only the packet's armed 64 bytes count, so the stage waits for the
+// rest instead of handing the class callback bytes the host never delivered
+static void
+test_class_out_packet_past_packetsize_counts_what_was_armed(void)
+{
+    byte command[sizeof(endpoints[0].data_buffer)];
+
+    for (int i = 0; i < (int)sizeof(command); i++) {
+        command[i] = (byte)(i+1);
+    }
+    memset(endpoints[0].data_buffer, 0x55, sizeof(endpoints[0].data_buffer));  // a previous transfer's leftovers
+    save_other_endpoints();
+
+    host_setup(0x21, 0x00 /*SEND_ENCAPSULATED_COMMAND*/, 0, 0, sizeof(command));
+    host_out_overlong(0, command, sizeof(command));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, control_calls, "data stage ended on bytes never received");
+    host_out(0, command+PACKET_SIZE, sizeof(command)-PACKET_SIZE);
+    TEST_ASSERT_EQUAL_INT(1, control_calls);
+    TEST_ASSERT_EQUAL_INT(sizeof(command), control_length);
+    TEST_ASSERT_EQUAL_MEMORY(command, control_data, sizeof(command));
+    status_stage_in();
+    assert_other_endpoints_unchanged();
+}
+
 // cdcacm's GET_ENCAPSULATED_RESPONSE as the release firmware builds it,
 // without its debug assert(length <= 64): it clears all it is given
 static int
@@ -784,6 +855,8 @@ main(void)
     RUN_TEST(test_class_out_data_up_to_the_buffer_reaches_the_callback);
     RUN_TEST(test_class_out_longer_than_the_buffer_is_dropped);
     RUN_TEST(test_class_out_shorter_than_a_packet_is_armed_for_wlength);
+    RUN_TEST(test_class_out_past_wlength_takes_wlength);
+    RUN_TEST(test_class_out_packet_past_packetsize_counts_what_was_armed);
     RUN_TEST(test_class_in_longer_than_the_buffer_stays_in_it);
     return UNITY_END();
 }

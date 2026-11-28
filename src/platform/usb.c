@@ -478,8 +478,11 @@ XXX_SKIP2_XXX:;
                     }
                 } else {
                     assert(! tx);
-                    // we just received data from the host
-                    endpoints[endpoint].data_offset += bc;
+                    // we just received data from the host; the controller
+                    // accepts a longer packet than it was armed for and
+                    // truncates it, so take no more of it than was armed:
+                    // a packet, and no more than the rest of wLength
+                    endpoints[endpoint].data_offset += MIN(bc, MIN(endpoints[endpoint].packetsize, endpoints[endpoint].data_length-endpoints[endpoint].data_offset));
                     assert(endpoints[endpoint].data_offset <= endpoints[endpoint].data_length);
 
                     // if there's more data to receive...
