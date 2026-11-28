@@ -3,51 +3,12 @@
 
 #include "main.h"
 
-const char * const pin_assignment_names[] = {
-    "heartbeat",
-    "safemode*",
-    "qspi_cs*",  // zigflea
-    "zigflea_rst*",
-    "zigflea_attn*",
-    "zigflea_rxtxen",
-};
-
 byte pin_assignments[pin_assignment_max] = {
     // set our default pin assignments
     PIN_E1, PIN_S1, PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED,
 };
 
-int pin_last = PIN_LAST;
-
 static byte declared[(PIN_UNASSIGNED+7)/8];
-
-#define DIO  (1<<pin_type_digital_output|1<<pin_type_digital_input)
-
-const struct pin pins[] = {
-    {"a0", DIO},
-    {"a1", DIO|1<<pin_type_analog_input},
-    {"a2", DIO|1<<pin_type_analog_input},
-    {"a3", DIO|1<<pin_type_analog_input|1<<pin_type_analog_output|1<<pin_type_frequency_output|1<<pin_type_servo_output},  //oc5
-    {"a4", DIO|1<<pin_type_analog_input|1<<pin_type_analog_output|1<<pin_type_frequency_output|1<<pin_type_servo_output},  //oc6
-    {"a5", DIO|1<<pin_type_analog_input|1<<pin_type_analog_output|1<<pin_type_frequency_output|1<<pin_type_servo_output},  //oc3
-    {"a6", DIO|1<<pin_type_analog_input|1<<pin_type_analog_output|1<<pin_type_frequency_output|1<<pin_type_servo_output},  //oc4
-    {"a7", DIO|1<<pin_type_analog_input|1<<pin_type_analog_output|1<<pin_type_frequency_output|1<<pin_type_servo_output},  //oc2
-    {"a8", DIO|1<<pin_type_analog_input|1<<pin_type_analog_output|1<<pin_type_frequency_output|1<<pin_type_servo_output},  //oc1
-    {"b0", DIO},
-    {"b1", DIO},
-    {"b2", DIO},
-    {"b3", DIO},
-    {"b4", DIO|1<<pin_type_uart_input},
-    {"b5", DIO},
-    {"b6", DIO|1<<pin_type_uart_input},
-    {"b7", DIO|1<<pin_type_uart_output},
-    {"b8", DIO|1<<pin_type_uart_output},
-    {"e1", DIO},
-    {"e2", DIO},
-    {"e3", DIO},
-    {"s1", DIO},
-    {"none", 0},
-};
 
 // the PIC32 port and bit of each pin
 static const struct pin_port_bit {
@@ -307,7 +268,7 @@ pin_clear(void)
 
     // reset all explicitly declared pins to digital input
     for (i = 0; i < PIN_UNASSIGNED; i++) {
-        if ((declared[i/8] & (1 << (i%8))) && (pins[i].pin_type_mask & (1 << pin_type_digital_input))) {
+        if (declared[i/8] & (1 << (i%8))) {
             pin_declare_internal(i, pin_type_digital_input, false);
         }
     }
@@ -368,8 +329,6 @@ pin_initialize(void)
     int32 pin;
 
     cassert(PIN_LAST <= PIN_MAX);
-    cassert(pin_type_last < (sizeof(uint16)*8));
-    cassert(LENGTHOF(pins) == PIN_LAST);
     cassert(LENGTHOF(pin_port_bits) == PIN_UNASSIGNED);
 
     // reset declared pins and the boot pin mapping
