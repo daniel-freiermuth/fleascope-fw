@@ -49,6 +49,36 @@ const struct pin pins[] = {
     {"none", 0},
 };
 
+// the PIC32 port and bit of each pin
+static const struct pin_port_bit {
+    char port;
+    byte bit;
+} pin_port_bits[] = {
+    {'B', 7},  // a0
+    {'E', 12}, {'E', 13}, {'E', 14}, {'E', 15},  // a1-a4
+    {'G', 9}, {'G', 8}, {'G', 7}, {'G', 6},  // a5-a8
+    {'B', 4}, {'B', 5}, {'B', 6},  // b0-b2
+    {'B', 10}, {'B', 11}, {'B', 12}, {'B', 13}, {'B', 14}, {'B', 15},  // b3-b8
+    {'C', 6},  // e1
+    {'A', 4}, {'A', 10},  // e2-e3
+    {'C', 7},  // s1
+};
+
+// this function returns the PIC32 port of a pin, and its bit in *offset;
+// 0 for an invalid pin
+static
+char
+pin_port(IN int pin_number, uint32 *offset)
+{
+    if (pin_number < 0 || pin_number >= PIN_UNASSIGNED) {
+        assert(0);
+        *offset = 0;
+        return 0;
+    }
+    *offset = pin_port_bits[pin_number].bit;
+    return pin_port_bits[pin_number].port;
+}
+
 static
 void
 pin_declare_internal(IN int pin_number, IN int pin_type, IN bool user)
@@ -65,131 +95,8 @@ pin_declare_internal(IN int pin_number, IN int pin_type, IN bool user)
     //      to get the wrong values (if the pullup pins are floating) -- I don't understand why!
 
     // configure the PIC32 pin for the requested function
-    switch (pin_number) {
-        // configure MK
-        case PIN_A0:
-            // RB
-            offset = 7;
-            assert(offset == 7);
-            CNPUBCLR = 1 << offset;
-            if (pin_type == pin_type_digital_input) {
-                ANSELBCLR = 1 << offset;
-                CNPUBSET = 1 << offset;
-                TRISBSET = 1 << offset;
-            } else {
-                ANSELBCLR = 1 << offset;
-                TRISBCLR = 1 << offset;
-            }
-            break;
-        case PIN_A1:
-        case PIN_A2:
-        case PIN_A3:
-        case PIN_A4:
-            // RE
-            offset = (uint32)(12 + pin_number - PIN_A1);
-            assert(offset >= 12 && offset <= 15);
-            CNPUECLR = 1 << offset;
-            if (pin_type == pin_type_digital_input) {
-                ANSELECLR = 1 << offset;
-                //CNPUESET = 1 << offset;  // XXX -- WHY DOES THIS BREAK TOASTER ANALOG INPUT???
-                TRISESET = 1 << offset;
-            } else {
-                // output
-                ANSELECLR = 1 << offset;
-                TRISECLR = 1 << offset;
-            }
-            // disable the output compare module driving the pin
-            if (pin_number == PIN_A3) {
-                OC5CONCLR = _OC5CON_ON_MASK;
-            } else if (pin_number == PIN_A4) {
-                OC6CONCLR = _OC6CON_ON_MASK;
-            }
-            break;
-        case PIN_A5:
-        case PIN_A6:
-        case PIN_A7:
-        case PIN_A8:
-            // RG
-            offset = (uint32)(6 + PIN_A8 - pin_number);
-            assert(offset >= 6 && offset <= 9);
-            CNPUGCLR = 1 << offset;
-            if (pin_type == pin_type_digital_input) {
-                ANSELGCLR = 1 << offset;
-                //CNPUGSET = 1 << offset;  // XXX -- WHY DOES THIS BREAK TOASTER ANALOG INPUT???
-                TRISGSET = 1 << offset;
-            } else {
-                // output
-                ANSELGCLR = 1 << offset;
-                TRISGCLR = 1 << offset;
-            }
-            // disable the output compare module driving the pin
-            if (pin_number == PIN_A5) {
-                OC3CONCLR = _OC3CON_ON_MASK;
-            } else if (pin_number == PIN_A6) {
-                OC4CONCLR = _OC4CON_ON_MASK;
-            } else if (pin_number == PIN_A7) {
-                OC2CONCLR = _OC2CON_ON_MASK;
-            } else if (pin_number == PIN_A8) {
-                OC1CONCLR = _OC1CON_ON_MASK;
-            }
-            break;
-        case PIN_B0:
-        case PIN_B1:
-        case PIN_B2:
-            // RB
-            offset = (uint32)(4 + pin_number - PIN_B0);
-            ASSERT(offset >= 4 && offset <= 6);
-            CNPUBCLR = 1 << offset;
-            if (pin_type == pin_type_digital_input) {
-                ANSELBCLR = 1 << offset;
-                CNPUBSET = 1 << offset;
-                TRISBSET = 1 << offset;
-            } else {
-                // output
-                ANSELBCLR = 1 << offset;
-                TRISBCLR = 1 << offset;
-            }
-            break;
-        case PIN_B3:
-        case PIN_B4:
-        case PIN_B5:
-        case PIN_B6:
-        case PIN_B7:
-        case PIN_B8:
-            // RB
-            offset = (uint32)(10 + pin_number - PIN_B3);
-            assert(offset >= 10 && offset <= 15);
-            CNPUBCLR = 1 << offset;
-            if (pin_type == pin_type_digital_input) {
-                ANSELBCLR = 1 << offset;
-                CNPUBSET = 1 << offset;
-                TRISBSET = 1 << offset;
-            } else {
-                // output
-                ANSELBCLR = 1 << offset;
-                TRISBCLR = 1 << offset;
-            }
-            break;
-        case PIN_E1:
-            // RC
-            offset = 6;
-            assert(offset == 6);
-            CNPUCCLR = 1 << offset;
-            if (pin_type == pin_type_digital_input) {
-                ANSELCCLR = 1 << offset;
-                CNPUCSET = 1 << offset;
-                TRISCSET = 1 << offset;
-            } else {
-                // output
-                ANSELCCLR = 1 << offset;
-                TRISCCLR = 1 << offset;
-            }
-            break;
-        case PIN_E2:
-        case PIN_E3:
-            // RA
-            offset = (uint32)(4 + (pin_number - PIN_E2)*6);
-            assert(offset == 4 || offset == 10);
+    switch (pin_port(pin_number, &offset)) {
+        case 'A':
             CNPUACLR = 1 << offset;
             if (pin_type == pin_type_digital_input) {
                 ANSELACLR = 1 << offset;
@@ -201,10 +108,19 @@ pin_declare_internal(IN int pin_number, IN int pin_type, IN bool user)
                 TRISACLR = 1 << offset;
             }
             break;
-        case PIN_S1:
-            // RC
-            offset = 7;
-            assert(offset == 7);
+        case 'B':
+            CNPUBCLR = 1 << offset;
+            if (pin_type == pin_type_digital_input) {
+                ANSELBCLR = 1 << offset;
+                CNPUBSET = 1 << offset;
+                TRISBSET = 1 << offset;
+            } else {
+                // output
+                ANSELBCLR = 1 << offset;
+                TRISBCLR = 1 << offset;
+            }
+            break;
+        case 'C':
             CNPUCCLR = 1 << offset;
             if (pin_type == pin_type_digital_input) {
                 ANSELCCLR = 1 << offset;
@@ -216,8 +132,55 @@ pin_declare_internal(IN int pin_number, IN int pin_type, IN bool user)
                 TRISCCLR = 1 << offset;
             }
             break;
+        case 'E':
+            CNPUECLR = 1 << offset;
+            if (pin_type == pin_type_digital_input) {
+                ANSELECLR = 1 << offset;
+                //CNPUESET = 1 << offset;  // XXX -- WHY DOES THIS BREAK TOASTER ANALOG INPUT???
+                TRISESET = 1 << offset;
+            } else {
+                // output
+                ANSELECLR = 1 << offset;
+                TRISECLR = 1 << offset;
+            }
+            break;
+        case 'G':
+            CNPUGCLR = 1 << offset;
+            if (pin_type == pin_type_digital_input) {
+                ANSELGCLR = 1 << offset;
+                //CNPUGSET = 1 << offset;  // XXX -- WHY DOES THIS BREAK TOASTER ANALOG INPUT???
+                TRISGSET = 1 << offset;
+            } else {
+                // output
+                ANSELGCLR = 1 << offset;
+                TRISGCLR = 1 << offset;
+            }
+            break;
         default:
-            assert(0);
+            break;
+    }
+
+    // disable the output compare module driving the pin
+    switch (pin_number) {
+        case PIN_A3:
+            OC5CONCLR = _OC5CON_ON_MASK;
+            break;
+        case PIN_A4:
+            OC6CONCLR = _OC6CON_ON_MASK;
+            break;
+        case PIN_A5:
+            OC3CONCLR = _OC3CON_ON_MASK;
+            break;
+        case PIN_A6:
+            OC4CONCLR = _OC4CON_ON_MASK;
+            break;
+        case PIN_A7:
+            OC2CONCLR = _OC2CON_ON_MASK;
+            break;
+        case PIN_A8:
+            OC1CONCLR = _OC1CON_ON_MASK;
+            break;
+        default:
             break;
     }
 }
@@ -243,25 +206,29 @@ pin_set(IN int pin_number, IN int pin_type, IN int32 value)
     assert(pin_type == pin_type_digital_input || pin_type == pin_type_digital_output);
 
     // set the PIC32 pin to value
-    switch (pin_number) {
-        // set MK
-        case PIN_A0:
-            // RB
-            offset = 7;
-            assert(offset == 7);
+    switch (pin_port(pin_number, &offset)) {
+        case 'A':
+            if (value) {
+                LATASET = 1 << offset;
+            } else {
+                LATACLR = 1 << offset;
+            }
+            break;
+        case 'B':
             if (value) {
                 LATBSET = 1 << offset;
             } else {
                 LATBCLR = 1 << offset;
             }
             break;
-        case PIN_A1:
-        case PIN_A2:
-        case PIN_A3:
-        case PIN_A4:
-            // RE
-            offset = (uint32)(12 + pin_number - PIN_A1);
-            assert(offset >= 12 && offset <= 15);
+        case 'C':
+            if (value) {
+                LATCSET = 1 << offset;
+            } else {
+                LATCCLR = 1 << offset;
+            }
+            break;
+        case 'E':
             assert(pin_type == pin_type_digital_output);
             if (value) {
                 LATESET = 1 << offset;
@@ -269,13 +236,7 @@ pin_set(IN int pin_number, IN int pin_type, IN int32 value)
                 LATECLR = 1 << offset;
             }
             break;
-        case PIN_A5:
-        case PIN_A6:
-        case PIN_A7:
-        case PIN_A8:
-            // RG
-            offset = (uint32)(6 + PIN_A8 - pin_number);
-            assert(offset >= 6 && offset <= 9);
+        case 'G':
             assert(pin_type == pin_type_digital_output);
             if (value) {
                 LATGSET = 1 << offset;
@@ -283,66 +244,7 @@ pin_set(IN int pin_number, IN int pin_type, IN int32 value)
                 LATGCLR = 1 << offset;
             }
             break;
-        case PIN_B0:
-        case PIN_B1:
-        case PIN_B2:
-            // RB
-            offset = (uint32)(4 + pin_number - PIN_B0);
-            ASSERT(offset >= 4 && offset <= 6);
-            if (value) {
-                LATBSET = 1 << offset;
-            } else {
-                LATBCLR = 1 << offset;
-            }
-            break;
-        case PIN_B3:
-        case PIN_B4:
-        case PIN_B5:
-        case PIN_B6:
-        case PIN_B7:
-        case PIN_B8:
-            // RB
-            offset = (uint32)(10 + pin_number - PIN_B3);
-            assert(offset >= 10 && offset <= 15);
-            if (value) {
-                LATBSET = 1 << offset;
-            } else {
-                LATBCLR = 1 << offset;
-            }
-            break;
-        case PIN_E1:
-            // RC
-            offset = 6;
-            assert(offset == 6);
-            if (value) {
-                LATCSET = 1 << offset;
-            } else {
-                LATCCLR = 1 << offset;
-            }
-            break;
-        case PIN_E2:
-        case PIN_E3:
-            // RA
-            offset = (uint32)(4 + (pin_number - PIN_E2)*6);
-            assert(offset == 4 || offset == 10);
-            if (value) {
-                LATASET = 1 << offset;
-            } else {
-                LATACLR = 1 << offset;
-            }
-            break;
-        case PIN_S1:
-            // RC
-            offset = 7;
-            assert(offset == 7);
-            if (value) {
-                LATCSET = 1 << offset;
-            } else {
-                LATCCLR = 1 << offset;
-            }
-            break;
         default:
-            assert(0);
             break;
     }
 }
@@ -364,72 +266,23 @@ pin_get(IN int pin_number, IN int pin_type)
     assert(pin_type == pin_type_digital_input || pin_type == pin_type_digital_output);
 
     // get the value of the PIC32 pin
-    switch (pin_number) {
-        // get MK
-        case PIN_A0:
-            // RB
-            offset = 7;
-            assert(offset == 7);
-            value = !! (PORTB & 1 << offset);
-            break;
-        case PIN_A1:
-        case PIN_A2:
-        case PIN_A3:
-        case PIN_A4:
-            // RE
-            offset = (uint32)(12 + pin_number - PIN_A1);
-            assert(offset >= 12 && offset <= 15);
-            value = !! (PORTE & 1 << offset);
-            break;
-        case PIN_A5:
-        case PIN_A6:
-        case PIN_A7:
-        case PIN_A8:
-            // RG
-            offset = (uint32)(6 + PIN_A8 - pin_number);
-            assert(offset >= 6 && offset <= 9);
-            value = !! (PORTG & 1 << offset);
-            break;
-        case PIN_B0:
-        case PIN_B1:
-        case PIN_B2:
-            // RB
-            offset = (uint32)(4 + pin_number - PIN_B0);
-            ASSERT(offset >= 4 && offset <= 6);
-            value = !! (PORTB & 1 << offset);
-            break;
-        case PIN_B3:
-        case PIN_B4:
-        case PIN_B5:
-        case PIN_B6:
-        case PIN_B7:
-        case PIN_B8:
-            // RB
-            offset = (uint32)(10 + pin_number - PIN_B3);
-            assert(offset >= 10 && offset <= 15);
-            value = !! (PORTB & 1 << offset);
-            break;
-        case PIN_E1:
-            // RC
-            offset = 6;
-            assert(offset == 6);
-            value = !! (PORTC & 1 << offset);
-            break;
-        case PIN_E2:
-        case PIN_E3:
-            // RA
-            offset = (uint32)(4 + (pin_number - PIN_E2)*6);
-            assert(offset == 4 || offset == 10);
+    switch (pin_port(pin_number, &offset)) {
+        case 'A':
             value = !! (PORTA & 1 << offset);
             break;
-        case PIN_S1:
-            // RC
-            offset = 7;
-            assert(offset == 7);
+        case 'B':
+            value = !! (PORTB & 1 << offset);
+            break;
+        case 'C':
             value = !! (PORTC & 1 << offset);
             break;
+        case 'E':
+            value = !! (PORTE & 1 << offset);
+            break;
+        case 'G':
+            value = !! (PORTG & 1 << offset);
+            break;
         default:
-            assert(0);
             break;
     }
 
@@ -517,6 +370,7 @@ pin_initialize(void)
     cassert(PIN_LAST <= PIN_MAX);
     cassert(pin_type_last < (sizeof(uint16)*8));
     cassert(LENGTHOF(pins) == PIN_LAST);
+    cassert(LENGTHOF(pin_port_bits) == PIN_UNASSIGNED);
 
     // reset declared pins and the boot pin mapping
     pin_clear();
