@@ -6,7 +6,8 @@
 // data toggles, SET_CONFIGURATION, bus reset, the hostname and serial
 // number patched into the '@' and '#' string descriptor templates, and
 // class and vendor data stages kept inside EP0's data_buffer whatever
-// wLength the host sends.
+// wLength the host sends; and the byte count of a bulk OUT packet that
+// usb_isr() hands to cdcacm.
 //
 // usb.c is compiled into this test with the USB controller simulated. The
 // test plays the controller and the host: a token uses the buffer descriptor
@@ -314,11 +315,18 @@ on_reset(void)
 {
 }
 
+static int receive_calls;
+static int receive_length;
+static byte receive_data[PACKET_SIZE];
+
 static bool
 on_receive(byte *buffer, int length)
 {
-    (void)buffer;
-    (void)length;
+    receive_calls++;
+    receive_length = length;
+    if (length <= (int)sizeof(receive_data)) {
+        memcpy(receive_data, buffer, (size_t)length);
+    }
     return true;
 }
 
@@ -329,6 +337,7 @@ setUp(void)
 
     hostname = "Flea-Scope";
     control_calls = 0;
+    receive_calls = 0;
 
     usb_initialize();
     cdcacm_register(on_reset, on_receive);
@@ -863,6 +872,37 @@ test_class_in_longer_than_the_buffer_stays_in_it(void)
     TEST_ASSERT_EQUAL_INT(sizeof(endpoints[0].data_buffer), nreply);
 }
 
+// ---- bulk OUT packets
+
+// a host that sends a bulk OUT packet longer than the endpoint's 64-byte
+// wMaxPacketSize: cdcacm gets the 64 bytes the packet was armed for, never
+// the byte count the controller writes back, and the next packet as it is
+static void
+test_bulk_out_packet_past_packetsize_hands_over_what_was_armed(void)
+{
+    static const byte line[] = "ok\r";
+    byte data[200];
+
+    for (int i = 0; i < (int)sizeof(data); i++) {
+        data[i] = (byte)(i+1);
+    }
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+    TEST_ASSERT_TRUE_MESSAGE(armed(bulk_out_ep, 0), "no bulk OUT armed");
+    TEST_ASSERT_EQUAL_INT(PACKET_SIZE, BD_FLAGS_BC_DEC(current_bd(bulk_out_ep, 0)->flags));
+
+    host_out_overlong(bulk_out_ep, data, sizeof(data));
+    TEST_ASSERT_EQUAL_INT(1, receive_calls);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(PACKET_SIZE, receive_length, "receive callback handed bytes never received");
+    TEST_ASSERT_EQUAL_MEMORY(data, receive_data, PACKET_SIZE);
+
+    host_out(bulk_out_ep, line, sizeof(line)-1);
+    TEST_ASSERT_EQUAL_INT(2, receive_calls);
+    TEST_ASSERT_EQUAL_INT(sizeof(line)-1, receive_length);
+    TEST_ASSERT_EQUAL_MEMORY(line, receive_data, sizeof(line)-1);
+}
+
 int
 main(void)
 {
@@ -889,5 +929,6 @@ main(void)
     RUN_TEST(test_class_out_packet_past_packetsize_counts_what_was_armed);
     RUN_TEST(test_out_packet_in_place_of_a_setup_is_dropped);
     RUN_TEST(test_class_in_longer_than_the_buffer_stays_in_it);
+    RUN_TEST(test_bulk_out_packet_past_packetsize_hands_over_what_was_armed);
     return UNITY_END();
 }
