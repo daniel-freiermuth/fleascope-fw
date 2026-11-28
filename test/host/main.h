@@ -48,6 +48,8 @@ extern byte *const host_flash;
 
 #include "params.h"
 #include "../../src/platform/flash.h"
+// SYSKEY unlock and software reset; the tests provide the registers
+#include "../../src/platform/syskey.h"
 
 // util.h, timer.h and led.h, as far as the host-built modules use them
 #define SPL_USB  4

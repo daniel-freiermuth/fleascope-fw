@@ -116,9 +116,7 @@ configure_pmd_once(void)
     if (! once) {
         once = 1;
         /* unlock system for clock configuration */
-        SYSKEY = 0x00000000;
-        SYSKEY = 0xAA996655;
-        SYSKEY = 0x556699AA;
+        SYSKEY_UNLOCK();
 
         CFGCONbits.PMDLOCK = 0;
 
@@ -132,7 +130,7 @@ configure_pmd_once(void)
         CFGCONbits.PMDLOCK = 1;
 
         /* Lock system since done with clock configuration */
-        SYSKEY = 0x33333333;
+        SYSKEY_LOCK();
     }
 }
 

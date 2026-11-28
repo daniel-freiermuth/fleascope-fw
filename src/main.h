@@ -55,6 +55,7 @@ typedef unsigned int uint;
 #include <stdarg.h>
 
 #include "flash.h"
+#include "syskey.h"
 #include "pin.h"
 #include "printf.h"
 #include "terminal.h"
