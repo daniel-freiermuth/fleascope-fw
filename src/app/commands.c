@@ -113,21 +113,6 @@ parse_const(const char **text, int *value_out)
     return true;
 }
 
-// a command name, ending at a space or the end of the line
-static bool
-parse_command(const char **text, const char *name)
-{
-    size_t len;
-
-    len = strlen(name);
-    if (strncmp(*text, name, len) != 0 || ((*text)[len] && (*text)[len] != ' ' && (*text)[len] != '\t')) {
-        return false;
-    }
-    *text += len;
-    parse_trim(text);
-    return true;
-}
-
 // echo/prompt [on|off]; returns false on a syntax error
 static bool
 mode(const char **text, bool *var)
@@ -326,40 +311,40 @@ run(const char *text_in)
     ok = true;
     if (! *text) {
         // NULL
-    } else if (parse_command(&text, "scope")) {
+    } else if (parse_word(&text, "scope")) {
         ok = command_scope(&text);
-    } else if (parse_command(&text, "stream")) {
+    } else if (parse_word(&text, "stream")) {
         ok = command_stream(&text);
-    } else if (parse_command(&text, "digital_stream")) {
+    } else if (parse_word(&text, "digital_stream")) {
         ok = command_digital_stream(&text);
-    } else if (parse_command(&text, "wave")) {
+    } else if (parse_word(&text, "wave")) {
         ok = command_wave(&text);
-    } else if (parse_command(&text, "ver")) {
+    } else if (parse_word(&text, "ver")) {
         ok = ! *text;
         if (ok) {
             printf(VERSION " (checksum 0x%x)\n", flash_checksum);
         }
-    } else if (parse_command(&text, "hostname")) {
+    } else if (parse_word(&text, "hostname")) {
         if (*text) {
             params_set_name(text);
         } else {
             printf("%s\n", params_get_name());
         }
-    } else if (parse_command(&text, "echo")) {
+    } else if (parse_word(&text, "echo")) {
         ok = mode(&text, &terminal_echo);
-    } else if (parse_command(&text, "prompt")) {
+    } else if (parse_word(&text, "prompt")) {
         ok = mode(&text, &main_prompt);
-    } else if (parse_command(&text, "reset")) {
+    } else if (parse_word(&text, "reset")) {
         ok = ! *text;
         if (ok) {
             reset();
         }
-    } else if (parse_command(&text, "upgrade")) {
+    } else if (parse_word(&text, "upgrade")) {
         ok = ! *text;
         if (ok) {
             flash_upgrade();
         }
-    } else if (parse_command(&text, "help")) {
+    } else if (parse_word(&text, "help")) {
         if (parse_word(&text, "about")) {
             ok = ! *text;
             if (ok) {
