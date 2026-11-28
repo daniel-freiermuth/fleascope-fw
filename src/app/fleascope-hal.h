@@ -1,6 +1,11 @@
 #define MSPS  18  // approximate target sample rate
 #define INTERLEAVE  5  // we interleave results from 5 adcs
 
+// capture buffer geometry; every buffer type below must agree on these
+#define ADC_DMABL  7  // ADCCON1bits.DMABL: dma buffer holds 2^ADC_DMABL samples per adc
+#define DMA_HALF_SAMPLES  (1 << ADC_DMABL)  // samples per adc in each dmabuffer half
+#define BITS_BUFFER_SAMPLES  (2*DMA_HALF_SAMPLES*10)  // samples per adc in bitsbuffer (ten full dmabuffers)
+
 // Configure output compare n as an adc trigger on timer 3: initial low,
 // continuous high pulses from compare value r to rs. settle runs after the
 // module is turned off and before it is reprogrammed.
@@ -33,7 +38,7 @@ void scope_initialize(void);
 void configure_pmd_once(void);
 void reset_buffers(void);
 uint get_current(void);
-short(* get_bits_buffer(void))[2*128*10];
+short(* get_bits_buffer(void))[BITS_BUFFER_SAMPLES];
 short* get_adc_buffer(void);
 void start_T3(void);
 void stop_T3(void);

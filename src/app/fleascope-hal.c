@@ -1,10 +1,10 @@
 #include "main.h"
 
-static short dmabuffer[INTERLEAVE][2][128];  // filled by adc dma hardware
+static short dmabuffer[INTERLEAVE][2][DMA_HALF_SAMPLES];  // filled by adc dma hardware
 
-static short adcbuffer[INTERLEAVE*2*128*10];  // copied to from dmabuffer by adc dma isr
+static short adcbuffer[INTERLEAVE*BITS_BUFFER_SAMPLES];  // copied to from dmabuffer by adc dma isr
 
-static short bitsbuffer[INTERLEAVE][2*128*10];  // filled from PORTB by core dma hardware
+static short bitsbuffer[INTERLEAVE][BITS_BUFFER_SAMPLES];  // filled from PORTB by core dma hardware
 
 // adcbuffer is an integral dmabuffer size so we don't need to checks for wraps mid-copy
 CASSERT(LENGTHOF(adcbuffer)%LENGTHOF(dmabuffer[0][0]) == 0);
@@ -87,7 +87,7 @@ uint get_current(void)
     return current;
 }
 
-short(* get_bits_buffer(void))[2*128*10]
+short(* get_bits_buffer(void))[BITS_BUFFER_SAMPLES]
 {
     return bitsbuffer;
 }
@@ -160,7 +160,7 @@ scope_initialize(void)
     ADC4CFG = DEVADC4;
 
     // configure adc DMA
-    ADCCON1bits.DMABL = 7;  // ADC Buffer length = 128 samples
+    ADCCON1bits.DMABL = ADC_DMABL;  // ADC Buffer length = DMA_HALF_SAMPLES samples
     ADCDMAB = KVA_TO_PA(dmabuffer);
 
     // configure dedicated adcs
