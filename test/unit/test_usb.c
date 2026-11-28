@@ -804,6 +804,36 @@ test_class_out_packet_past_packetsize_counts_what_was_armed(void)
     assert_other_endpoints_unchanged();
 }
 
+// a non-compliant host sends an OUT packet where the device waits for a
+// SETUP, after an OUT data stage and after a request without one: it is
+// dropped, the class callback is not called with it as a setup, and EP0
+// waits for a SETUP again
+static void
+test_out_packet_in_place_of_a_setup_is_dropped(void)
+{
+    static const byte coding[7] = { 0x00, 0xc2, 0x01, 0x00, 1, 2, 7 };  // 115200 2 stop even 7 bit
+    static const byte forged[SETUP_SIZE] = { 0x21, 0x22 /*SET_CONTROL_LINE_STATE*/, 3, 0, 0, 0, 0, 0 };
+
+    host_setup(0x21, 0x20 /*SET_LINE_CODING*/, 0, 0, sizeof(coding));
+    host_out(0, coding, sizeof(coding));
+    status_stage_in();
+    TEST_ASSERT_EQUAL_INT(1, control_calls);
+
+    host_out(0, forged, sizeof(forged));
+    TEST_ASSERT_EQUAL_INT(1, control_calls);
+    assert_setup_armed();
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+    host_out(0, forged, sizeof(forged));
+    TEST_ASSERT_EQUAL_INT(1, control_calls);
+    assert_setup_armed();
+
+    control_read(0xa1, 0x21 /*GET_LINE_CODING*/, 0, 0, sizeof(coding));
+    TEST_ASSERT_EQUAL_INT(sizeof(coding), nreply);
+    TEST_ASSERT_EQUAL_MEMORY(coding, reply, sizeof(coding));
+}
+
 // cdcacm's GET_ENCAPSULATED_RESPONSE as the release firmware builds it,
 // without its debug assert(length <= 64): it clears all it is given
 static int
@@ -857,6 +887,7 @@ main(void)
     RUN_TEST(test_class_out_shorter_than_a_packet_is_armed_for_wlength);
     RUN_TEST(test_class_out_past_wlength_takes_wlength);
     RUN_TEST(test_class_out_packet_past_packetsize_counts_what_was_armed);
+    RUN_TEST(test_out_packet_in_place_of_a_setup_is_dropped);
     RUN_TEST(test_class_in_longer_than_the_buffer_stays_in_it);
     return UNITY_END();
 }

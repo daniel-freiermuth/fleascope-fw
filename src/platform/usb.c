@@ -452,8 +452,9 @@ XXX_SKIP2_XXX:;
             data = (byte *)TF_LITTLE((int)PA_TO_KVA((uintptr)bdt->buffer));
             (void)data;  // only checked by assert(); the volatile bdt read stays
 
-            // if this is part of the data transfer...
-            if (pid == endpoints[endpoint].data_pid) {
+            // if this is part of the data transfer (an OUT once wLength is
+            // received is not: it went into the SETUP descriptor)...
+            if (pid == endpoints[endpoint].data_pid && (pid == TOKEN_IN || endpoints[endpoint].data_offset != endpoints[endpoint].data_length)) {
                 assert((char *)data >= (char *)endpoints[endpoint].data_buffer && (char *)data < (char *)endpoints[endpoint].data_buffer+sizeof(endpoints[endpoint].data_buffer));
                 if (pid == TOKEN_IN) {
                     assert(tx);
@@ -510,9 +511,10 @@ XXX_SKIP2_XXX:;
                         usb_device_enqueue(0, 1, NULL, 0);
                     }
                 }
-            // otherwise; we just transferred status
+            // otherwise; we just transferred status, or the host sent an OUT
+            // where we wait for a SETUP, which is dropped
             } else {
-                assert(data == PA_TO_KVA(0));
+                assert(data == PA_TO_KVA(0) || (pid == TOKEN_OUT && (void *)data == (void *)&setup_buffer));
 
                 // update our address after status
                 if (next_address) {
