@@ -151,6 +151,16 @@ All notable changes to the firmware are documented here.
   OUT now counts as data only while the data stage is short of wLength; otherwise it is
   dropped and the SETUP descriptor armed again. Covered by
   `test_out_packet_in_place_of_a_setup_is_dropped` in `test/unit/test_usb.c`.
+- **A bulk OUT packet longer than 64 bytes reaches the serial port as no more than the 64
+  bytes it was armed for.** The controller accepts an OUT packet longer than its buffer
+  descriptor was armed for and truncates it, and the byte count it writes back for such a
+  packet is not documented. `usb_isr` handed that count to cdcacm unchecked, so a host sending
+  over the endpoint's 64-byte wMaxPacketSize had the terminal read, and rewrite in place, up to
+  1023 bytes from cdcacm's 64-byte receive buffer, taking what follows it as typed input
+  (Ctrl-C, commands) and copying past the 64-byte buffer for the rest of a line. A received
+  bulk packet now counts for no more than it was armed for, as an EP0 data packet already
+  did. Covered by `test_bulk_out_packet_past_packetsize_hands_over_what_was_armed` in
+  `test/unit/test_usb.c`.
 
 ---
 

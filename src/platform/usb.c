@@ -36,6 +36,7 @@ static struct endpoint {
     byte toggle[2];  // rx [0] and tx [1] next packet data0 (0) or data1 (BD_FLAGS_DATA)
     byte bdtodd[2];  // rx [0] and tx [1] next bdt even (0) or odd (1)
     byte armed;  // tx packets handed to the hardware and not yet completed (endpoints > 0)
+    byte rx_length;  // bytes the rx packet handed to the hardware was armed for (endpoints > 0)
     byte packetsize;
     bool inter;
 
@@ -193,6 +194,9 @@ usb_device_enqueue(int endpoint, int tx, byte *buffer, int length)  // NOLINT(re
         assert(length <= endpoints[endpoint].packetsize);
         if (endpoint && tx == 1) {
             endpoints[endpoint].armed++;
+        }
+        if (endpoint && ! tx) {
+            endpoints[endpoint].rx_length = (byte)length;
         }
         bdt->flags = TF_LITTLE(BD_FLAGS_BC_ENC(length)|BD_FLAGS_OWN|toggle|BD_FLAGS_DTS);
     }
@@ -530,7 +534,12 @@ XXX_SKIP2_XXX:;
             assert(pid == TOKEN_IN || pid == TOKEN_OUT);
             data = (byte *)TF_LITTLE((int)PA_TO_KVA((uintptr)bdt->buffer));
 
-            // we just received or sent data from or to the host
+            // we just received or sent data from or to the host; the
+            // controller accepts a longer OUT packet than it was armed for
+            // and truncates it, so hand over no more of it than was armed
+            if (! tx) {
+                bc = MIN(bc, endpoints[endpoint].rx_length);
+            }
             assert(bulk_transfer_cbfn);
             bulk_transfer_cbfn(pid == TOKEN_IN, data, bc);
         }
