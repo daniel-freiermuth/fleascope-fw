@@ -10,7 +10,7 @@ void
 led_line(int line);  // red crashed
 
 void
-led_hex(int hex);
+led_hex(uint32 hex);
 
 void
 led_initialize(void);
