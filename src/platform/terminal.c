@@ -336,8 +336,8 @@ accumulate(char c)
 
 // N.B. if this routine returns false, cdcacm will drop the ball and we'll
 // call cdcacm_command_ack() later to pick it up again.
-static bool
-terminal_receive_internal(byte *buffer, int length)
+bool
+terminal_receive(byte *buffer, int length)
 {
     int i;
     int j;
@@ -418,12 +418,6 @@ terminal_receive_internal(byte *buffer, int length)
     return true;
 }
 
-bool
-terminal_receive(byte *buffer, int length)
-{
-    return terminal_receive_internal(buffer, length);
-}
-
 // this function causes us to discard typed characters while a capture
 // is running, except Ctrl-C.
 void
@@ -456,7 +450,7 @@ terminal_command_ack(bool edit)
     if (extra[0]) {
         // process it now
         x = splx(5);
-        boo = terminal_receive_internal((byte *)extra, (int)strlen(extra));
+        boo = terminal_receive((byte *)extra, (int)strlen(extra));
         splx(x);
         if (! boo) {
             // we just issued another command
@@ -518,7 +512,7 @@ terminal_command_error(int offset)
 }
 
 // deliver any pending echo characters the isr stack accumulated
-// or forward characters from terminal_receive_internal().
+// or forward characters from terminal_receive().
 void
 terminal_poll(void)
 {
