@@ -32,6 +32,10 @@ All notable changes to the firmware are documented here.
   buffer descriptors simulated; the test is linked without PIE.
 
 ### Fixed
+- **Numeric arguments must end at a space or the end of the line.** A number stopped at its
+  last digit, so `scope 10+500` (likewise `-` and `~`) ran as `scope 10 +500` instead of
+  reporting a syntax error. `parse_const()` in `src/app/commands.c` now rejects a number
+  followed by anything else, with the caret after the number.
 - **USB: a GET_DESCRIPTOR(STRING) request for index 4 no longer reads past the string table.**
   The index one past the last string descriptor counted as found: the firmware took the byte
   after `cdcacm_string_descriptor[]` as a length and copied that many bytes (up to 255) into
