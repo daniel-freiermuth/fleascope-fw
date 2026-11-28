@@ -54,6 +54,15 @@ All notable changes to the firmware are documented here.
   value before rejecting the trailing text, so the line reported a syntax error and still
   turned terminal echo or the main prompt on or off. It now checks the whole line first, like
   every other command that reports a syntax error.
+- **USB: SET_LINE_CODING changes the line coding only from a 7-byte OUT data stage.**
+  The CDC/ACM handler copied 7 bytes whatever it was handed; only debug `assert()`s checked
+  the length and direction. With wLength 0 there is no data stage and the buffer is NULL, so
+  a release build read address 0; with wLength 1–6 the copy took the rest from a previous
+  transfer's bytes in the EP0 buffer, and with the IN direction bit set it took all 7 from
+  there; GET_LINE_CODING reported them. Covered by
+  `test_set_line_coding_without_data_keeps_the_coding` and
+  `test_set_line_coding_shorter_than_a_coding_keeps_the_coding` in `test/unit/test_usb.c` and
+  `test_set_line_coding_in_the_in_direction_keeps_the_coding` in `test/unit/test_cdcacm.c`.
 
 ### Removed
 - The unused `SPL_SERIAL` and the ZigFlea `SPL_IRQ4` interrupt-level macros in

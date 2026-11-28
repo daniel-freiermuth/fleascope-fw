@@ -332,9 +332,12 @@ cdcacm_control_transfer(const struct setup *setup, byte *buffer, int length)
             memset(buffer, 0, (size_t)length);
             break;
         case CDCRQ_SET_LINE_CODING:
-            assert(! (setup->requesttype & 0x80));
-            assert(length == sizeof(line_coding));
-            memcpy(line_coding, buffer, sizeof(line_coding));
+            // only a 7-byte OUT data stage is a line coding: a shorter one
+            // (none at all: no buffer), or an IN request, whose buffer
+            // holds a previous transfer's bytes, leaves it as it was
+            if (! (setup->requesttype & 0x80) && length == sizeof(line_coding)) {
+                memcpy(line_coding, buffer, sizeof(line_coding));
+            }
             length = 0;
             break;
         case CDCRQ_GET_LINE_CODING:

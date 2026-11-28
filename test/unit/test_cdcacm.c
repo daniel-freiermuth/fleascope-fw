@@ -30,6 +30,7 @@ volatile int32 msecs;
 
 static usb_reset_cbfn usb_reset;
 static usb_bulk_cbfn usb_bulk;
+static usb_control_cbfn usb_control;
 
 // packets armed on bulk IN and not completed yet, oldest first
 static struct armed {
@@ -105,7 +106,7 @@ usb_device_enqueue(int endpoint, int tx, byte *buffer, int length)
 void
 usb_register(usb_reset_cbfn reset, usb_control_cbfn control_transfer, usb_bulk_cbfn bulk_transfer)
 {
-    (void)control_transfer;
+    usb_control = control_transfer;
     usb_reset = reset;
     usb_bulk = bulk_transfer;
 }
@@ -491,6 +492,28 @@ test_reset_mid_transfer_starts_the_ring_over(void)
     assert_received_expected();
 }
 
+// SET_LINE_CODING with the IN direction bit: usb_isr hands the class
+// callback EP0's data_buffer, still holding a previous transfer's bytes, to
+// fill a reply (usb.c's class IN branch); cdcacm keeps the line coding it had
+static void
+test_set_line_coding_in_the_in_direction_keeps_the_coding(void)
+{
+    static const struct setup set = { 0x21, 0x20 /*SET_LINE_CODING*/, 0, 0, 7 };
+    static const struct setup set_in = { 0xa1, 0x20 /*SET_LINE_CODING*/, 0, 0, 7 };
+    static const struct setup get = { 0xa1, 0x21 /*GET_LINE_CODING*/, 0, 0, 7 };
+    byte coding[7] = { 0x00, 0x4b, 0x00, 0x00, 0, 2, 8 };  // 19200 8E1
+    byte buffer[7];
+
+    usb_control(&set, coding, sizeof(coding));
+
+    memset(buffer, 0x55, sizeof(buffer));  // a previous transfer's leftovers
+    usb_control(&set_in, buffer, sizeof(buffer));
+
+    memset(buffer, 0, sizeof(buffer));
+    TEST_ASSERT_EQUAL_INT(sizeof(buffer), usb_control(&get, buffer, sizeof(buffer)));
+    TEST_ASSERT_EQUAL_MEMORY(coding, buffer, sizeof(coding));
+}
+
 int
 main(void)
 {
@@ -506,5 +529,6 @@ main(void)
     RUN_TEST(test_no_reader_for_a_second_discards_output_until_an_out_packet);
     RUN_TEST(test_print_longer_than_the_ring_is_dropped);
     RUN_TEST(test_reset_mid_transfer_starts_the_ring_over);
+    RUN_TEST(test_set_line_coding_in_the_in_direction_keeps_the_coding);
     return UNITY_END();
 }

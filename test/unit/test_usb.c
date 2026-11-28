@@ -834,6 +834,52 @@ test_out_packet_in_place_of_a_setup_is_dropped(void)
     TEST_ASSERT_EQUAL_MEMORY(coding, reply, sizeof(coding));
 }
 
+// SET_LINE_CODING with wLength 0: there is no data stage and no buffer, so
+// cdcacm keeps the line coding it had (a 7-byte copy would read NULL)
+static void
+test_set_line_coding_without_data_keeps_the_coding(void)
+{
+    static const byte coding[7] = { 0x80, 0x25, 0x00, 0x00, 0, 1, 7 };  // 9600 7O1
+
+    host_setup(0x21, 0x20 /*SET_LINE_CODING*/, 0, 0, sizeof(coding));
+    host_out(0, coding, sizeof(coding));
+    status_stage_in();
+
+    host_setup(0x21, 0x20 /*SET_LINE_CODING*/, 0, 0, 0);
+    TEST_ASSERT_EQUAL_INT(2, control_calls);
+    TEST_ASSERT_EQUAL_INT(0, control_length);
+    status_stage_in();
+
+    control_read(0xa1, 0x21 /*GET_LINE_CODING*/, 0, 0, sizeof(coding));
+    TEST_ASSERT_EQUAL_INT(sizeof(coding), nreply);
+    TEST_ASSERT_EQUAL_MEMORY(coding, reply, sizeof(coding));
+}
+
+// SET_LINE_CODING with wLength 3: data_buffer holds 3 bytes from the host
+// and a previous transfer's leftovers after them, so cdcacm keeps the line
+// coding it had instead of taking 7 bytes from it
+static void
+test_set_line_coding_shorter_than_a_coding_keeps_the_coding(void)
+{
+    static const byte coding[7] = { 0x00, 0x4b, 0x00, 0x00, 0, 2, 8 };  // 19200 8E1
+    static const byte partial[3] = { 0x00, 0xc2, 0x01 };
+
+    host_setup(0x21, 0x20 /*SET_LINE_CODING*/, 0, 0, sizeof(coding));
+    host_out(0, coding, sizeof(coding));
+    status_stage_in();
+    memset(endpoints[0].data_buffer, 0x55, sizeof(endpoints[0].data_buffer));  // a previous transfer's leftovers
+
+    host_setup(0x21, 0x20 /*SET_LINE_CODING*/, 0, 0, sizeof(partial));
+    host_out(0, partial, sizeof(partial));
+    TEST_ASSERT_EQUAL_INT(2, control_calls);
+    TEST_ASSERT_EQUAL_INT(sizeof(partial), control_length);
+    status_stage_in();
+
+    control_read(0xa1, 0x21 /*GET_LINE_CODING*/, 0, 0, sizeof(coding));
+    TEST_ASSERT_EQUAL_INT(sizeof(coding), nreply);
+    TEST_ASSERT_EQUAL_MEMORY(coding, reply, sizeof(coding));
+}
+
 // cdcacm's GET_ENCAPSULATED_RESPONSE as the release firmware builds it,
 // without its debug assert(length <= 64): it clears all it is given
 static int
@@ -888,6 +934,8 @@ main(void)
     RUN_TEST(test_class_out_past_wlength_takes_wlength);
     RUN_TEST(test_class_out_packet_past_packetsize_counts_what_was_armed);
     RUN_TEST(test_out_packet_in_place_of_a_setup_is_dropped);
+    RUN_TEST(test_set_line_coding_without_data_keeps_the_coding);
+    RUN_TEST(test_set_line_coding_shorter_than_a_coding_keeps_the_coding);
     RUN_TEST(test_class_in_longer_than_the_buffer_stays_in_it);
     return UNITY_END();
 }
