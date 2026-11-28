@@ -46,6 +46,10 @@ All notable changes to the firmware are documented here.
   paste) was drawn against a screen missing that text: ←←`x`→ after `ab` showed `xbab`, and
   Ctrl-U or a history recall left a stray `b` behind. The rest of the line is now reprinted
   before any such key acts on the screen.
+- **`echo on x` and `prompt off x` no longer change the setting.** `mode()` stored the new
+  value before rejecting the trailing text, so the line reported a syntax error and still
+  turned terminal echo or the main prompt on or off. It now checks the whole line first, like
+  every other command that reports a syntax error.
 
 ### Removed
 - Unreachable pin modes in `src/platform/pin.c`: `pin_declare`, `pin_set` and `pin_get` handle
