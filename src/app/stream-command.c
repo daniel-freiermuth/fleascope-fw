@@ -160,21 +160,6 @@ static void stop_capture(void) {
     disable_adc_dma();
 }
 
-static void
-restore_board(void)
-{
-    // N.B. turn OCs off before reassigning to pins!
-    OC_OFF(1, while(OC1CONbits.ON));
-    OC_OFF(2, while(OC2CONbits.ON));
-    OC_OFF(3, while(OC3CONbits.ON));
-    OC_OFF(4, while(OC4CONbits.ON));
-
-    pin_oc_route();
-
-    set_capturing_pin(false);  // we are no longer capturing
-    set_waiting_pin(false);  // we are no longer waiting for trigger
-}
-
 // Entrypoint
 void stream(uint timer_period_ticks, uint averaging, uint bitwidth)
 {
@@ -198,5 +183,5 @@ void stream(uint timer_period_ticks, uint averaging, uint bitwidth)
 
     terminal_command_discard(false);
 
-    restore_board();
+    capture_oc_release();
 }

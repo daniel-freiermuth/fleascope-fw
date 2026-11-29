@@ -297,27 +297,12 @@ send_result(uint wait_samples)
     }
 }
 
-static void
-undo_board_config(void)
-{
-    // N.B. turn OCs off before reassigning to pins!
-    OC_OFF(1, g++);
-    OC_OFF(2, g++);
-    OC_OFF(3, g++);
-    OC_OFF(4, g++);
-
-    pin_oc_route();
-
-    set_capturing_pin(false);  // we have no longer triggered
-    set_waiting_pin(false);  // we are no longer waiting for trigger
-}
-
 // Entrypoint
 void scope(int sample_length, TriggerEdge edge, TriggerChannel channel, int trigger_value, int bits_of_interest, int delay_samples)
 {
     setup_board_scope();
     if (setup_capture_timer_scope(sample_length) < 0) {
-        undo_board_config();
+        capture_oc_release();
         return;
     }
 
@@ -368,5 +353,5 @@ void scope(int sample_length, TriggerEdge edge, TriggerChannel channel, int trig
     run_stop = false;
     terminal_command_discard(false);
 
-    undo_board_config();
+    capture_oc_release();
 }
