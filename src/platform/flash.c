@@ -442,26 +442,26 @@ flash_upgrade(void)
                     break;
                 }
 
+                taddr = 0;
                 if (paddr >= KVA_TO_PA(FLASH_START) && paddr < KVA_TO_PA(FLASH_START)+FLASH_BYTES/2-FLASH2_BYTES) {
-                    if (*(uint32 *)(vaddr+FLASH_BYTES/2) == 0xFFFFFFFF) {
-                        // program the words
-                        flash_write_words((uint32 *)(vaddr+FLASH_BYTES/2), &data, 1);
-                    } else if (! error) {
-                        printf("\nduplicate address 0x%x\n", paddr);
-                        error = true;
-                    }
+                    // program data goes in the second half of flash (the staging area)
+                    taddr = vaddr + FLASH_BYTES/2;
                 } else if (paddr >= KVA_TO_PA(FLASH2_START) && paddr < KVA_TO_PA(FLASH2_START)+FLASH2_BYTES) {
+                    // this is bootflash data; program the words in the last FLASH2_BYTES of the staging area
                     taddr = FLASH_START + FLASH_BYTES - FLASH2_BYTES + (vaddr - FLASH2_START);
+                } else if (! error) {
+                    printf("\nbad address 0x%x\n", paddr);
+                    error = true;
+                }
+
+                if (taddr) {
                     if (*(uint32 *)taddr == 0xFFFFFFFF) {
-                        // this is bootflash data; program the words in the last FLASH2_BYTES of the staging area
+                        // program the words
                         flash_write_words((uint32 *)taddr, &data, 1);
                     } else if (! error) {
                         printf("\nduplicate address 0x%x\n", paddr);
                         error = true;
                     }
-                } else if (! error) {
-                    printf("\nbad address 0x%x\n", paddr);
-                    error = true;
                 }
 
                 addr += 4;
