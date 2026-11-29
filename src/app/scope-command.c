@@ -30,20 +30,6 @@
 
 static volatile int g;
 
-// Clock, pin and route configuration
-static void
-setup_board_scope(void)
-{
-    configure_pmd_once();
-    
-    declare_scope_pins();
-
-    set_capturing_pin(false);  // we are waiting for trigger
-    set_waiting_pin(true);  // we are waiting for trigger
-
-    pin_oc_unroute();
-}
-
 static int setup_capture_timer_scope(int number1) {
     int t;
     int ps;
@@ -298,7 +284,7 @@ send_result(uint wait_samples)
 // Entrypoint
 void scope(int sample_length, TriggerEdge edge, TriggerChannel channel, int trigger_value, int bits_of_interest, int delay_samples)
 {
-    setup_board_scope();
+    capture_board_claim();
     if (setup_capture_timer_scope(sample_length) < 0) {
         capture_oc_release();
         return;

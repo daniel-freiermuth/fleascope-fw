@@ -34,21 +34,6 @@
 // Ideas for config
 // - bitwidth
 // - channels
-static void
-setup_board_stream(void)
-{
-    // Clock Config
-    configure_pmd_once();
-    
-    // Setup pins
-    declare_scope_pins();
-
-    set_waiting_pin(true);  // we are waiting for trigger
-    set_capturing_pin(false);  // we are waiting for trigger
-
-    // ???
-    pin_oc_unroute();
-}
 
 static void setup_capture_timer(uint t) {
     // Configure adc trigger timer
@@ -153,7 +138,7 @@ static void stop_capture(void) {
 void stream(uint timer_period_ticks, uint averaging, uint bitwidth)
 {
     // Prepare board
-    setup_board_stream();
+    capture_board_claim();
     setup_capture_timer(timer_period_ticks);
 
     capture_begin();
