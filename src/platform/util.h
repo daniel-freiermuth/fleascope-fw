@@ -24,12 +24,6 @@ blip(void);
 void
 delay(int32 ms);
 
-int
-gethex(const char *p);
-
-int
-get2hex(char **p);
-
 void *
 memcpy(void *d,  const void *s, size_t n);
 

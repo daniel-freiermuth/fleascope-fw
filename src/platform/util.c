@@ -87,41 +87,6 @@ delay(int32 ms)
     }
 }
 
-int
-gethex(const char *p)
-{
-    char c;
-
-    c = *p;
-    if (c >= '0' && c <= '9') {
-        return c - '0';
-    } else if (c >= 'A' && c <= 'F') {
-        return 10 + c - 'A';
-    } else if (c >= 'a' && c <= 'f') {
-        return 10 + c - 'a';
-    } else {
-        return -1;
-    }
-}
-
-int
-get2hex(char **p)
-{
-    int v1, v0;
-
-    v1 = gethex(*p);
-    if (v1 == -1) {
-        return -1;
-    }
-    v0 = gethex(*p+1);
-    if (v0 == -1) {
-        return -1;
-    }
-
-    (*p) += 2;
-    return v1*16+v0;
-}
-
 void *
 memcpy(void *d,  const void *s, size_t n)
 {
