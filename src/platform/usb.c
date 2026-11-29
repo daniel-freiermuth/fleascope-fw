@@ -62,6 +62,21 @@ uint32 cdcacm_attached_count;
 
 char usb_serial[33];
 
+// decode an endpoint descriptor: record its max packet size and return its endpoint number
+static
+byte
+endpoint_from_descriptor(const byte *descriptor)
+{
+    byte ep;
+
+    ep = (byte)(descriptor[2] & 0xf);  // bEndpointAddress
+    assert(ep < LENGTHOF(endpoints));
+    assert(descriptor[4]);  // wMaxPacketSize
+    // NOLINTNEXTLINE(clang-analyzer-security.ArrayBound): ep < LENGTHOF(endpoints) is asserted above
+    endpoints[ep].packetsize = descriptor[4];
+    return ep;
+}
+
 static
 void
 parse_configuration(const byte *configuration, int size)
@@ -73,21 +88,12 @@ parse_configuration(const byte *configuration, int size)
         if (configuration[i+1] == ENDPOINT_DESCRIPTOR) {
             if (configuration[i+3] == BULK_ATTRIBUTES) {
                 if (configuration[i+2] & 0x80) {
-                    bulk_in_ep = (byte)(configuration[i+2] & 0xf);
-                    assert(bulk_in_ep < LENGTHOF(endpoints));
-                    assert(configuration[i+4]);
-                    endpoints[bulk_in_ep].packetsize = configuration[i+4];
+                    bulk_in_ep = endpoint_from_descriptor(configuration+i);
                 } else {
-                    bulk_out_ep = (byte)(configuration[i+2] & 0xf);
-                    assert(bulk_out_ep < LENGTHOF(endpoints));
-                    assert(configuration[i+4]);
-                    endpoints[bulk_out_ep].packetsize = configuration[i+4];
+                    bulk_out_ep = endpoint_from_descriptor(configuration+i);
                 }
             } else if (configuration[i+3] == INTERRUPT_ATTRIBUTES) {
-                int_ep = (byte)(configuration[i+2] & 0xf);
-                assert(int_ep < LENGTHOF(endpoints));
-                assert(configuration[i+4]);
-                endpoints[int_ep].packetsize = configuration[i+4];
+                int_ep = endpoint_from_descriptor(configuration+i);
                 endpoints[int_ep].inter = 1;
             }
         }
