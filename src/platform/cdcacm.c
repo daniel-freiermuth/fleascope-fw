@@ -341,9 +341,16 @@ cdcacm_control_transfer(const struct setup *setup, byte *buffer, int length)
             length = 0;
             break;
         case CDCRQ_GET_LINE_CODING:
-            assert(setup->requesttype & 0x80);
-            assert(length == sizeof(line_coding));
-            memcpy(buffer, line_coding, sizeof(line_coding));
+            // only an IN request has a buffer to fill, and the reply is the
+            // coding, no longer than the host asked for: an OUT request
+            // (none at all: no buffer) gets nothing, and the bytes past the
+            // coding would be a previous transfer's
+            if (setup->requesttype & 0x80) {
+                length = MIN(length, (int)sizeof(line_coding));
+                memcpy(buffer, line_coding, (size_t)length);
+            } else {
+                length = 0;
+            }
             break;
         case CDCRQ_SET_CONTROL_LINE_STATE:
             assert(! (setup->requesttype & 0x80));

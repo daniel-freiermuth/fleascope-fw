@@ -68,6 +68,14 @@ All notable changes to the firmware are documented here.
   `test_set_line_coding_without_data_keeps_the_coding` and
   `test_set_line_coding_shorter_than_a_coding_keeps_the_coding` in `test/unit/test_usb.c` and
   `test_set_line_coding_in_the_in_direction_keeps_the_coding` in `test/unit/test_cdcacm.c`.
+- **USB: GET_LINE_CODING replies with no more than the 7-byte line coding, and only to an IN request.**
+  The CDC/ACM handler copied 7 bytes into the buffer it was handed and returned the host's
+  wLength; only debug `assert()`s checked the length and direction. An OUT request with
+  wLength 0 has no data stage and the buffer is NULL, so a release build wrote 7 bytes to
+  address 0; an IN request with wLength 8–80 sent the coding followed by a previous transfer's
+  bytes from the EP0 buffer. Covered by `test_get_line_coding_without_data_writes_nothing`,
+  `test_get_line_coding_longer_than_a_coding_replies_only_the_coding` and
+  `test_get_line_coding_shorter_than_a_coding_replies_its_start` in `test/unit/test_usb.c`.
 
 ### Removed
 - The unused `SPL_SERIAL` and the ZigFlea `SPL_IRQ4` interrupt-level macros in

@@ -889,6 +889,50 @@ test_set_line_coding_shorter_than_a_coding_keeps_the_coding(void)
     TEST_ASSERT_EQUAL_MEMORY(coding, reply, sizeof(coding));
 }
 
+// GET_LINE_CODING with the OUT direction and wLength 0: there is no data
+// stage and no buffer, so cdcacm has nothing to fill (a 7-byte copy would
+// write NULL) and the transfer ends with its status stage
+static void
+test_get_line_coding_without_data_writes_nothing(void)
+{
+    host_setup(0x21, 0x21 /*GET_LINE_CODING*/, 0, 0, 0);
+    TEST_ASSERT_EQUAL_INT(1, control_calls);
+    TEST_ASSERT_EQUAL_INT(0, control_length);
+    status_stage_in();
+}
+
+// GET_LINE_CODING with wLength past a coding: the reply is the 7-byte
+// coding, not the rest of data_buffer's leftovers from a previous transfer
+static void
+test_get_line_coding_longer_than_a_coding_replies_only_the_coding(void)
+{
+    static const byte coding[7] = { 0x00, 0x4b, 0x00, 0x00, 0, 2, 8 };  // 19200 8E1
+
+    host_setup(0x21, 0x20 /*SET_LINE_CODING*/, 0, 0, sizeof(coding));
+    host_out(0, coding, sizeof(coding));
+    status_stage_in();
+    memset(endpoints[0].data_buffer, 0x55, sizeof(endpoints[0].data_buffer));  // a previous transfer's leftovers
+
+    control_read(0xa1, 0x21 /*GET_LINE_CODING*/, 0, 0, 64);
+    TEST_ASSERT_EQUAL_INT(sizeof(coding), nreply);
+    TEST_ASSERT_EQUAL_MEMORY(coding, reply, sizeof(coding));
+}
+
+// GET_LINE_CODING with wLength 3: the host gets the coding's first 3 bytes
+static void
+test_get_line_coding_shorter_than_a_coding_replies_its_start(void)
+{
+    static const byte coding[7] = { 0x00, 0x4b, 0x00, 0x00, 0, 2, 8 };  // 19200 8E1
+
+    host_setup(0x21, 0x20 /*SET_LINE_CODING*/, 0, 0, sizeof(coding));
+    host_out(0, coding, sizeof(coding));
+    status_stage_in();
+
+    control_read(0xa1, 0x21 /*GET_LINE_CODING*/, 0, 0, 3);
+    TEST_ASSERT_EQUAL_INT(3, nreply);
+    TEST_ASSERT_EQUAL_MEMORY(coding, reply, 3);
+}
+
 // cdcacm's GET_ENCAPSULATED_RESPONSE as the release firmware builds it,
 // without its debug assert(length <= 64): it clears all it is given
 static int
@@ -976,6 +1020,9 @@ main(void)
     RUN_TEST(test_out_packet_in_place_of_a_setup_is_dropped);
     RUN_TEST(test_set_line_coding_without_data_keeps_the_coding);
     RUN_TEST(test_set_line_coding_shorter_than_a_coding_keeps_the_coding);
+    RUN_TEST(test_get_line_coding_without_data_writes_nothing);
+    RUN_TEST(test_get_line_coding_longer_than_a_coding_replies_only_the_coding);
+    RUN_TEST(test_get_line_coding_shorter_than_a_coding_replies_its_start);
     RUN_TEST(test_class_in_longer_than_the_buffer_stays_in_it);
     RUN_TEST(test_bulk_out_packet_past_packetsize_hands_over_what_was_armed);
     return UNITY_END();
