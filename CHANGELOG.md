@@ -120,6 +120,12 @@ All notable changes to the firmware are documented here.
   a bool (false: period too large) instead of -1/0/1, without the `us_per_sample <= 0`,
   `bus_mhz > 0` and `t < 2` guards (the caller only arms the timer for `us_per_sample` ≥ 1 and
   the bus clock is 120 MHz). `us_per_sample` 0 or omitted still free-runs. No behaviour change.
+- The four ZigFlea/QSPI pin assignments (`pin_assignment_qspi_cs`, `pin_assignment_zigflea_rst`,
+  `pin_assignment_zigflea_attn`, `pin_assignment_zigflea_rxtxen`) in `src/platform/pin.h`
+  and their defaults in `src/platform/pin.c`. `pin_initialize()` now loads only the heartbeat
+  and safemode slots, so a stale ZigFlea pin assignment left in flash by StickOS no longer
+  turns that pin into a digital output at boot. The params layout is unchanged: parameter
+  words 7–10 stay reserved.
 
 ### Fixed
 - **Ctrl-C stops a capture when another line came in the same USB packet.** A complete

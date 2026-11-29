@@ -25,7 +25,7 @@ enum param {
     PARAM_ANALOG = 2,
     PARAM_SERVO = 3,
     PARAM_NODEID = 4,
-    PARAM_ASSIGNMENTS_BEGIN = 5,  // 6 pin assignments
+    PARAM_ASSIGNMENTS_BEGIN = 5,  // 6 pin assignment slots; only the first 2 are used, the rest reserved
     PARAM_WATCH_SMART = 11,
     PARAM_NAME_0 = 12,  // 8 words: hostname, NUL-terminated
     PARAM_NAME_7 = 19,
