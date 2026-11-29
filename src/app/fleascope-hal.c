@@ -107,6 +107,20 @@ int get_adcbuffer_length(void)
     return LENGTHOF(adcbuffer);
 }
 
+// test-pattern outputs A0..A8 and the waiting/capturing indicators E2/E3
+void
+declare_scope_pins(void)
+{
+    int i;
+
+    for (i = 0; i < 9; i++) {
+        pin_declare(PIN_A0+i, pin_type_digital_output);
+    }
+
+    pin_declare(PIN_E2, pin_type_digital_output);
+    pin_declare(PIN_E3, pin_type_digital_output);
+}
+
 // one-time peripheral module disable (PMD) configuration
 void
 configure_pmd_once(void)
