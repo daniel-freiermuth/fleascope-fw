@@ -53,18 +53,6 @@ setup_board_stream(void)
 static void setup_capture_timer(uint t) {
     // Configure adc trigger timer
 
-    // set TMR3 to 3.6 MHz divided by horizontal scale
-    //           20    ->   180 kHz timer
-    //           40    ->   90 kHz timer // not even without averaging
-    //           50 // not even without averaging
-    //           60 // doesn't work with averaging, but works without
-    //           70    ->   51 kHz // works well with averaging
-    //           80    ->   45 kHz timer //nice
-    //           1.250    ->  2.88 kHz timer
-    //           2.500    ->  1.44 kHz timer
-    //           5.000    ->  0.72 kHz timer
-    //           10.000    -> 0.36 kHz timer
-    //           20.000    -> 0.18 kHz timer
     assert(t > 1 && t < 0x10000);  // 16 bit register
 
     // use 100% of T3 trigger for adc4
@@ -75,7 +63,8 @@ static void setup_capture_timer(uint t) {
 
     // configure adc trigger output compares
 
-    // use 20%, 40%, 60%, 80% of T3 trigger for adc0..adc3
+    // adc0..adc3: every OC fires the same pulse (compare 0 to 2) at the
+    // start of each Timer3 period; the triggers are not staggered
     OC_PULSE_T3(1, 0, 2, while(OC1CONbits.ON));
     OC_PULSE_T3(2, 0, 2, while(OC2CONbits.ON));
     OC_PULSE_T3(3, 0, 2, while(OC3CONbits.ON));
