@@ -258,22 +258,47 @@ flash_upgrade_ram(void)
     SOFTWARE_RESET();
 }
 
+// read count bytes of hex from *hex into *value, big-endian or little-endian,
+// adding each byte to the record checksum *sum; on bad hex, print
+// "bad <what>" and return false.
+static bool
+get_hex_bytes(char **hex, int count, bool little_endian, int *sum, uint32 *value, const char *what)
+{
+    int i;
+    int n;
+
+    *value = 0;
+    for (i = 0; i < count; i++) {
+        n = get2hex(hex);
+        if (n == -1) {
+            printf("\nbad %s\n", what);
+            return false;
+        }
+        *sum += n;
+        if (little_endian) {
+            *value |= (uint32)n<<(8*i);
+        } else {
+            *value = *value*256+(uint32)n;
+        }
+    }
+    return true;
+}
+
 // this function downloads a new HEX firmware file to a staging
 // area, and then installs it by calling a RAM copy of flash_upgrade_ram().
 void
 flash_upgrade(void)
 {
-    int i;
-    int n;
     int y;
     int sum;
-    int addr;
+    uint32 addr;
     uint32 paddr;
     uint32 vaddr;
     uint32 taddr;
-    int type;
-    int count;
-    int extend;
+    uint32 type;
+    uint32 count;
+    uint32 extend;
+    uint32 checksum;
     char *hex;
     bool done;
     bool error;
@@ -326,26 +351,12 @@ flash_upgrade(void)
         }
 
         // 1 byte of count
-        n = get2hex(&hex);
-        if (n == -1) {
-            printf("\nbad count\n");
+        if (! get_hex_bytes(&hex, 1, false, &sum, &count, "count")) {
             break;
         }
-        sum += n;
-        count = n;
 
         // 2 bytes of address
-        addr = 0;
-        for (i = 0; i < 2; i++) {
-            n = get2hex(&hex);
-            if (n == -1) {
-                printf("\nbad address\n");
-                break;
-            }
-            sum += n;
-            addr = addr*256+n;
-        }
-        if (i != 2) {
+        if (! get_hex_bytes(&hex, 2, false, &sum, &addr, "address")) {
             break;
         }
         addr = extend<<16 | addr;
@@ -353,30 +364,16 @@ flash_upgrade(void)
         vaddr = (uint32)PA_TO_KVA1(paddr);
 
         // 1 byte of record type
-        n = get2hex(&hex);
-        if (n == -1) {
-           printf("\nbad type\n");
+        if (! get_hex_bytes(&hex, 1, false, &sum, &type, "type")) {
             break;
         }
-        sum += n;
-        type = n;
 
         if (type == 1 && count == 0) {
             // eof
             done = true;
         } else if (type == 4 && count == 2) {
             // get the extended address
-            extend = 0;
-            for (i = 0; i < 2; i++) {
-                n = get2hex(&hex);
-                if (n == -1) {
-                    printf("\nbad address\n");
-                    break;
-                }
-                sum += n;
-                extend = extend*256+n;
-            }
-            if (i != 2) {
+            if (! get_hex_bytes(&hex, 2, false, &sum, &extend, "address")) {
                 break;
             }
             begun = true;
@@ -392,17 +389,7 @@ flash_upgrade(void)
                 assert(count % 4 == 0);
 
                 // get 4 bytes of data
-                data = 0;
-                for (i = 0; i < 4; i++) {
-                    n = get2hex(&hex);
-                    if (n == -1) {
-                        printf("\nbad data\n");
-                        break;
-                    }
-                    sum += n;
-                    data = data|((uint32)n<<(8*i));  // endian
-                }
-                if (i != 4) {
+                if (! get_hex_bytes(&hex, 4, true, &sum, &data, "data")) {
                     break;
                 }
 
@@ -443,12 +430,9 @@ flash_upgrade(void)
         }
 
         // verify 1 byte of checksum
-        n = get2hex(&hex);
-        if (n == -1) {
-            printf("\nbad checksum\n");
+        if (! get_hex_bytes(&hex, 1, false, &sum, &checksum, "checksum")) {
             break;
         }
-        sum += n;
         if ((sum & 0xff) != 0x00) {
             printf("\nbad checksum 0x%x\n", (uint)(sum & 0xff));
             break;
