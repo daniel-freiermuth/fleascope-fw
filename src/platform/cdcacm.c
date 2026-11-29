@@ -9,8 +9,6 @@
 
 bool force_winusb;
 
-#define PACKET_SIZE  64
-
 // FTDI: We have allocated 8 PIDs to you from A660 to A667 (hex).
 //   The PIDs must be used with VID 0403.
 //   (We use A660; Cale Fallgatter uses A661; Jim Donelson uses A667; Avrbootloader group uses A662.)
@@ -38,7 +36,7 @@ static const byte cdcacm_device_descriptor[] = {
     0x01, 0x01,  // 1.1
     0x02, 0x00,  // interface class (varied), subclass (varied)
     0x00,  // protocol
-    PACKET_SIZE,  // packet size
+    CDCACM_PACKET_SIZE,  // packet size
     CDCACM_VID%0x100, CDCACM_VID/0x100, CDCACM_PID%0x100, CDCACM_PID/0x100,
     CDCACM_RID%0x100, CDCACM_RID/0x100,
     0x01,  // manufacturer (string)
@@ -110,14 +108,14 @@ static const byte cdcacm_device_descriptor[] = {
     ENDPOINT_DESCRIPTOR, \
     0x82,  /* endpoint IN address */ \
     0x02,  /* attributes: bulk */ \
-    PACKET_SIZE, 0x00,  /* packet size */ \
+    CDCACM_PACKET_SIZE & 0xff, CDCACM_PACKET_SIZE >> 8,  /* packet size */ \
     0x00,  /* interval (ms) */ \
  \
     7,  /* length */ \
     ENDPOINT_DESCRIPTOR, \
     0x03,  /* endpoint OUT address */ \
     0x02,  /* attributes: bulk */ \
-    PACKET_SIZE, 0x00,  /* packet size */ \
+    CDCACM_PACKET_SIZE & 0xff, CDCACM_PACKET_SIZE >> 8,  /* packet size */ \
     0x00  /* interval (ms) */
 
 static const byte cdcacm_configuration_descriptor[] = {
@@ -152,14 +150,14 @@ bool cdcacm_active;
 static cdcacm_reset_cbfn reset_cbfn;
 static cdcacm_receive_cbfn receive_cbfn;
 
-static byte tx[PACKET_SIZE];  // packet from host
+static byte tx[CDCACM_PACKET_SIZE];  // packet from host
 
 #define NRX  4
 
 // full 64-byte packets: the host's read completes when its buffer is full,
 // not after every packet. A transfer that ends on a full packet is terminated
 // with a zero-length packet.
-static byte rx[NRX][PACKET_SIZE]; // packets to host
+static byte rx[NRX][CDCACM_PACKET_SIZE]; // packets to host
 static int rx_length[NRX];
 
 // rx[] is a ring: rx_out is the oldest buffer not yet sent, rx_next the next
@@ -203,7 +201,7 @@ rx_arm(void)
             armed_fifo[(armed_head+rx_armed)&1] = (signed char)rx_next;
             rx_armed++;
             rx_next = (byte)((rx_next+1)%NRX);
-            zlp_owed = length == PACKET_SIZE;
+            zlp_owed = length == CDCACM_PACKET_SIZE;
         } else if (zlp_owed && ! rx_armed) {
             // the transfer ended on a full packet: end it explicitly
             usb_device_enqueue(bulk_in_ep, 1, rx[rx_next], 0);
@@ -253,7 +251,7 @@ cdcacm_print(const byte *buffer, int length)
     start = msecs;
     for (;;) {
         closed = (rx_in+NRX-rx_out)%NRX;
-        need = (rx_length[rx_in]+length-1)/PACKET_SIZE;
+        need = (rx_length[rx_in]+length-1)/CDCACM_PACKET_SIZE;
         if (NRX-1-closed >= need) {
             break;
         }
@@ -268,7 +266,7 @@ cdcacm_print(const byte *buffer, int length)
     // while there is more data to send...
     do {
         // append to rx_in, opening the next buffer when it is full
-        m = MIN(length, PACKET_SIZE-rx_length[rx_in]);
+        m = MIN(length, CDCACM_PACKET_SIZE-rx_length[rx_in]);
         memcpy(rx[rx_in]+rx_length[rx_in], buffer, (size_t)m);
         rx_length[rx_in] += m;
 
@@ -276,7 +274,7 @@ cdcacm_print(const byte *buffer, int length)
         length -= m;
 
         if (length) {
-            assert(rx_length[rx_in] == PACKET_SIZE);
+            assert(rx_length[rx_in] == CDCACM_PACKET_SIZE);
             rx_in = (byte)((rx_in+1)%NRX);
             assert(rx_in != rx_out);
             assert(! rx_length[rx_in]);
@@ -328,7 +326,7 @@ cdcacm_control_transfer(const struct setup *setup, byte *buffer, int length)
             break;
         case CDCRQ_GET_ENCAPSULATED_RESPONSE:
             assert(setup->requesttype & 0x80);
-            assert(length <= 64);
+            assert(length <= CDCACM_PACKET_SIZE);
             memset(buffer, 0, (size_t)length);
             break;
         case CDCRQ_SET_LINE_CODING:
