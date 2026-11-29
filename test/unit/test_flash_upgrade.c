@@ -335,42 +335,6 @@ terminal_command_ack(bool edit)
     acks++;
 }
 
-// as src/platform/util.c's, which cannot be built for the host
-static int
-gethex(const char *p)
-{
-    char c;
-
-    c = *p;
-    if (c >= '0' && c <= '9') {
-        return c - '0';
-    } else if (c >= 'A' && c <= 'F') {
-        return 10 + c - 'A';
-    } else if (c >= 'a' && c <= 'f') {
-        return 10 + c - 'a';
-    } else {
-        return -1;
-    }
-}
-
-static int
-get2hex(char **p)
-{
-    int v1, v0;
-
-    v1 = gethex(*p);
-    if (v1 == -1) {
-        return -1;
-    }
-    v0 = gethex(*p+1);
-    if (v0 == -1) {
-        return -1;
-    }
-
-    (*p) += 2;
-    return v1*16+v0;
-}
-
 int
 splx(int level)
 {
