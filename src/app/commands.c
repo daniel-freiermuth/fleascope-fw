@@ -60,6 +60,13 @@ parse_word(const char **text, const char *word)
     return true;
 }
 
+// true if text starts with the 0x hex prefix parse_const() accepts
+static bool
+is_hex_prefix(const char *text)
+{
+    return text[0] == '0' && text[1] == 'x';
+}
+
 // a decimal or 0x hex constant, as StickOS's run_input_const()
 static bool
 parse_const(const char **text, int *value_out)
@@ -74,7 +81,7 @@ parse_const(const char **text, int *value_out)
     }
     value = 0;
     overflow = false;
-    if ((*text)[0] == '0' && (*text)[1] == 'x') {
+    if (is_hex_prefix(*text)) {
         *text += 2;
         for (;;) {
             c = (*text)[0];
@@ -175,7 +182,7 @@ command_scope(const char **text)
     } else {
         edge = LEVEL_AKA_MATCHING;
     }
-    channel = (**text == '0' && (*text)[1] == 'x') ? DIGITAL : ANALOG;
+    channel = is_hex_prefix(*text) ? DIGITAL : ANALOG;
     if (! parse_optional_const(text, &number2, 0, 1023)) {
         return false;
     }
@@ -222,7 +229,7 @@ command_digital_stream(const char **text)
     int us_per_sample;
     int n_samples_per_packet;
 
-    if (! (**text == '0' && (*text)[1] == 'x')) {
+    if (! is_hex_prefix(*text)) {
         return false;
     }
     if (! parse_const(text, &mask) || mask == 0 || (mask & ~0x1ff)) {
