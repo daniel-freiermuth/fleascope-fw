@@ -53,6 +53,9 @@ All notable changes to the firmware are documented here.
   characters. Line editing and its echo are unchanged.
 
 ### Fixed
+- **`stream` no longer lights the red "waiting for trigger" LED (e3).** It shared scope's
+  setup, which lights e3, but has no trigger; e3 stayed on for the whole stream. Now only e2
+  (capturing) is on, also for the first `stream` after power-up, when `main()` has lit both.
 - **Numeric arguments must end at a space or the end of the line.** A number stopped at its
   last digit, so `scope 10+500` (likewise `-` and `~`) ran as `scope 10 +500` instead of
   reporting a syntax error. `parse_const()` in `src/app/commands.c` now rejects a number
