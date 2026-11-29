@@ -154,7 +154,7 @@ static byte tx[CDCACM_PACKET_SIZE];  // packet from host
 
 #define NRX  4
 
-// full 64-byte packets: the host's read completes when its buffer is full,
+// full CDCACM_PACKET_SIZE-byte packets: the host's read completes when its buffer is full,
 // not after every packet. A transfer that ends on a full packet is terminated
 // with a zero-length packet.
 static byte rx[NRX][CDCACM_PACKET_SIZE]; // packets to host
