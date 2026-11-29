@@ -5,10 +5,6 @@
 enum pin_assignment {  // XXX -- should we allow skeleton to extend this?
     pin_assignment_heartbeat,
     pin_assignment_safemode,
-    pin_assignment_qspi_cs,  // zigflea
-    pin_assignment_zigflea_rst,
-    pin_assignment_zigflea_attn,
-    pin_assignment_zigflea_rxtxen,
     pin_assignment_max
 };
 
@@ -20,7 +16,7 @@ enum pin_type {  // XXX -- should we allow skeleton to extend this?
     pin_type_digital_output
 };
 
-// N.B. pins marked with *** may affect zigflea or other system operation
+// N.B. pins marked with *** may affect system operation
 enum pin_number {  // skeleton may extend this
     PIN_A0,
     PIN_A1,

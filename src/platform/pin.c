@@ -5,7 +5,7 @@
 
 byte pin_assignments[pin_assignment_max] = {
     // set our default pin assignments
-    PIN_E1, PIN_S1, PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED,
+    PIN_E1, PIN_S1,
 };
 
 static byte declared[(PIN_UNASSIGNED+7)/8];
