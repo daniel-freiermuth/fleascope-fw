@@ -34,18 +34,7 @@ setup_board_scope(void)
 {
     configure_pmd_once();
     
-    pin_declare(PIN_A0, pin_type_digital_output);
-    pin_declare(PIN_A1, pin_type_digital_output);
-    pin_declare(PIN_A2, pin_type_digital_output);
-    pin_declare(PIN_A3, pin_type_digital_output);
-    pin_declare(PIN_A4, pin_type_digital_output);
-    pin_declare(PIN_A5, pin_type_digital_output);
-    pin_declare(PIN_A6, pin_type_digital_output);
-    pin_declare(PIN_A7, pin_type_digital_output);
-    pin_declare(PIN_A8, pin_type_digital_output);
-
-    pin_declare(PIN_E2, pin_type_digital_output);
-    pin_declare(PIN_E3, pin_type_digital_output);
+    declare_scope_pins();
 
     pin_set(PIN_E2, pin_type_digital_output, 0);  // we are waiting for trigger
     pin_set(PIN_E3, pin_type_digital_output, 1);  // we are waiting for trigger

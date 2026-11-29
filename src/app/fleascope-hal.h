@@ -36,6 +36,7 @@ bool wave(WaveShape shape, int hz);
 void wave_off(void);
 void scope_initialize(void);
 void configure_pmd_once(void);
+void declare_scope_pins(void);
 void reset_buffers(void);
 uint get_current(void);
 short(* get_bits_buffer(void))[BITS_BUFFER_SAMPLES];
