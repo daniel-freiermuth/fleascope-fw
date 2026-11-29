@@ -60,10 +60,12 @@ so they usually send Ctrl-C and `echo off`, then read until the prompt.
 
 ## Capture and signal generation
 
-### `scope <interval> [+|-|~](<level>|0x<bits>) [<mask> [<delay>]]`
+### `scope <interval> [+|-|~](<level>|0x<bits>) [<mask> [[-]<delay>]]`
 
 Captures one block of 2000 samples of the analog input and the 9 digital
-inputs, starting at the trigger, and prints them.
+inputs, starting `delay` samples after the trigger (before it, if negative),
+and prints them. Sampling runs while waiting, so the trigger sample is exact
+and the block may start before the trigger.
 
 | Argument | Range | Default | Meaning |
 |---|---|---|---|
@@ -72,7 +74,7 @@ inputs, starting at the trigger, and prints them.
 | `level` | 0–1023 | | Analog trigger: comparator threshold on the analog input, in 1/1024 of the 3.3 V supply, i.e. a sample value / 4. |
 | `0x<bits>` | 0x0–0x3ff | | Digital trigger instead: the pattern b8…b0 to wait for. A `0x` here selects the digital trigger. |
 | `mask` | 0–1023 (0x3ff) | all bits | Digital trigger only: which of b8…b0 the pattern compares; bits above b8 are ignored. Any number in this position is the mask, decimal or hex, and it is required before a `delay`: with an analog trigger pass any value, e.g. `0`. |
-| `delay` | 0–1000000 | 0 | Samples to skip after the trigger before the 2000 printed ones. |
+| `delay` | −6400–1000000 | 0 | Where the 2000 printed samples start, relative to the trigger sample: positive skips samples after the trigger, negative starts that many samples before it. |
 
 Trigger modes:
 

@@ -5,6 +5,10 @@
 #define ADC_DMABL  7  // ADCCON1bits.DMABL: dma buffer holds 2^ADC_DMABL samples per adc
 #define DMA_HALF_SAMPLES  (1 << ADC_DMABL)  // samples per adc in each dmabuffer half
 #define BITS_BUFFER_SAMPLES  (2*DMA_HALF_SAMPLES*10)  // samples per adc in bitsbuffer (ten full dmabuffers)
+#define ADC_CHUNK_SAMPLES  (INTERLEAVE*DMA_HALF_SAMPLES)  // samples scope_isr copies into adcbuffer at once
+// while rebasable, scope_isr steps current back by this (a multiple of the adcbuffer ring) to
+// keep it from wrapping; see scope_same_epoch()
+#define CURRENT_REBASE  (INTERLEAVE*BITS_BUFFER_SAMPLES*65536)
 
 // Turn output compare n off; settle runs after the module is turned off,
 // before anything reuses it (reprogramming it or rerouting its pin).
@@ -46,6 +50,15 @@ void configure_pmd_once(void);
 void declare_scope_pins(void);
 void reset_buffers(void);
 uint get_current(void);
+void set_current_rebasable(bool rebasable);
+int get_sample_position(void);
+void stamp_timer_start(void);
+int stamp_timer(void);
+void stamp_arm_digital(void);
+void stamp_arm_analog(void);
+int stamp_get_digital(void);
+int stamp_get_analog(void);
+void stamp_stop(void);
 short(* get_bits_buffer(void))[BITS_BUFFER_SAMPLES];
 short* get_adc_buffer(void);
 void start_T3(void);

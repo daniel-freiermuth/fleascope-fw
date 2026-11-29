@@ -65,6 +65,166 @@ scope_timer_count(int number1, int bus_mhz, int *ps)
     return (int)(((unsigned int)bus_mhz*(unsigned int)number1*INTERLEAVE / (unsigned int)*ps + MSPS/2)/MSPS);  // 1:ps prescale
 }
 
+// Samples taken since the capture started.  `copied` is scope_isr's counter
+// (whole adc chunks); `periods` is the lane 4 DMA pointer in samples, i.e. the
+// Timer3 periods taken modulo the lane length (ring/INTERLEAVE).  Fewer than
+// `ring` samples are ever taken but not yet copied.
+static inline int
+scope_samples_taken(int copied, int periods, int ring)
+{
+    return copied + (INTERLEAVE*periods - copied%ring + ring) % ring;
+}
+
+// Sample positions held across a `current` rebase (by `rebase`, a multiple of
+// the ring) are off by `rebase`; this returns x in the same epoch as ref.
+// Ring indices are unaffected by rebasing.
+static inline int
+scope_same_epoch(int x, int ref, int rebase)
+{
+    if (x - ref > rebase/2) {
+        return x - rebase;
+    }
+    if (ref - x > rebase/2) {
+        return x + rebase;
+    }
+    return x;
+}
+
+// A lower bound x for a search, held while polling an unbounded wait: mapped
+// into the epoch of the newest position `now`, and moved up to `now - keep`
+// if older, as no event noticed after this poll can lie before that.  Called
+// on every poll, this keeps x close enough to `now` for scope_same_epoch().
+static inline int
+scope_keep_recent(int x, int now, int keep, int rebase)
+{
+    x = scope_same_epoch(x, now, rebase);
+    return now - x > keep ? now - keep : x;
+}
+
+// Triggers are located in the recorded data, as the poll loop notices them
+// late.  Both searches return the oldest sample s in (lo, hi] whose condition
+// is `to` while sample s-1's is not, or -1 if there is none: comparator and
+// change notification latch the first event after arming.  Absolute sample s
+// is at s % ring in the adc ring and at bits[(s % INTERLEAVE)*lane + (s /
+// INTERLEAVE) % lane] in the INTERLEAVE digital lanes of length lane.  Ring
+// indices are stepped rather than divided per sample: the search runs while
+// sampling overwrites the ring.
+
+// Condition adc[s] >= threshold.
+static inline int
+scope_find_analog_first(const short *adc, int ring, int lo, int hi, int threshold, bool to)
+{
+    int s;
+    int o;
+    bool now;
+    bool before;
+
+    o = lo % ring;
+    before = adc[o] >= threshold;
+    for (s = lo+1; s <= hi; s++) {
+        o = o < ring-1 ? o+1 : 0;
+        now = adc[o] >= threshold;
+        if (now == to && before != to) {
+            return s;
+        }
+        before = now;
+    }
+    return -1;
+}
+
+// Condition (bits[s] & mask) == value.  This steps a pointer instead of
+// indexing.
+static inline int
+scope_find_digital_edge(const short *bits, int lane, int hi, int lo, int value, int mask, bool to)
+{
+    int s;
+    int l;
+    const short *p;
+    const short *end;
+    bool now;
+    bool before;
+
+    l = lo % INTERLEAVE;
+    p = bits + l*lane + (lo / INTERLEAVE) % lane;
+    end = bits + lane;  // one past the last sample of lane 0
+    before = (*p & mask) == value;
+    for (s = lo+1; s <= hi; s++) {
+        if (l < INTERLEAVE-1) {
+            l++;
+            p += lane;
+        } else {
+            l = 0;
+            p -= (INTERLEAVE-1)*lane - 1;
+            if (p == end) {
+                p = bits;
+            }
+        }
+        now = (*p & mask) == value;
+        if (now == to && before != to) {
+            return s;
+        }
+        before = now;
+    }
+    return -1;
+}
+
+// The recorded PORTB sample s.
+static inline int
+scope_digital_sample(const short *bits, int lane, int s)
+{
+    return bits[(s % INTERLEAVE)*lane + (s / INTERLEAVE) % lane];
+}
+
+// The comparator reported the analog level (adc >= threshold) held when
+// armed; `armed` is the last sample recorded before that check, `detected`
+// the detection position read after it.  The decision and the trigger
+// position must come from the same recorded sample: deciding from the live
+// comparator but placing the trigger at the later detection position put the
+// window outside the level when the input changed in between.  Returns armed
+// if the recorded data agree; otherwise the input rose after armed, and the
+// first rising crossing up to detected+INTERLEAVE-1 is returned, or detected
+// if there is none.
+static inline int
+scope_analog_held(const short *adc, int ring, int armed, int detected, int threshold)
+{
+    int s;
+
+    if (adc[armed % ring] >= threshold) {
+        return armed;
+    }
+    s = scope_find_analog_first(adc, ring, armed, detected+INTERLEAVE-1, threshold, true);
+    return s < 0 ? detected : s;
+}
+
+// Which change notification edges to latch for the digital trigger condition
+// (x & mask) == value, given the recorded sample x where we start watching.
+// While the condition is false it can only become true when a mismatching pin
+// moves to its value, so one mismatching pin, the blocker, is watched for its
+// edge towards it; changes of the other pins cannot complete the match.  A
+// blocker other than the `previous` one is preferred, so a busy pin that keeps
+// failing to complete the match is not watched again.  While the condition is
+// true, every masked pin is watched for its edge away from its value.  Returns
+// the watched pins; *rising and *falling get the pins for CNENB and CNNEB.
+static inline int
+scope_digital_watch(int x, int value, int mask, int previous, int *rising, int *falling)
+{
+    int pins;
+
+    if ((x & mask) == value) {
+        *rising = mask & ~value;
+        *falling = mask & value;
+    } else {
+        pins = (x ^ value) & mask;
+        if (pins & ~previous) {
+            pins &= ~previous;
+        }
+        pins ^= pins & (pins - 1);  // keep the lowest one
+        *rising = pins & value;
+        *falling = pins & ~value;
+    }
+    return *rising | *falling;
+}
+
 // --------------------------------------------------------------- stream
 
 // True when the DMA sample counter `filled` is ahead of `sent`.  Both are

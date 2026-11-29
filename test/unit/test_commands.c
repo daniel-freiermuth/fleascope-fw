@@ -356,6 +356,21 @@ test_scope_boundaries(void)
     assert_error("scope 10 +5 0 1000001");
 }
 
+// a negative delay starts the window before the trigger, down to -SCOPE_MAX_PRETRIGGER
+static void
+test_scope_negative_delay(void)
+{
+    assert_scope("scope 10 +500 0 -1", 10, RISE_AKA_START, ANALOG, 500, 0, -1);
+    assert_scope("scope 10 +0x1 0x1 -6400", 10, RISE_AKA_START, DIGITAL, 1, 1, -6400);
+
+    setUp();
+    assert_error("scope 10 +500 0 -6401");
+    setUp();
+    assert_error("scope 10 +500 0 -");
+    setUp();
+    assert_error_at("scope 10 +500 0 --5", 17);
+}
+
 // numbers too big for an int are errors, not wrapped into range
 static void
 test_overflowing_constants_are_errors(void)
@@ -641,6 +656,7 @@ main(void)
     RUN_TEST(test_scope_trigger_prefix_selects_edge);
     RUN_TEST(test_scope_0x_selects_digital_channel);
     RUN_TEST(test_scope_boundaries);
+    RUN_TEST(test_scope_negative_delay);
     RUN_TEST(test_scope_rejects_bad_syntax);
     RUN_TEST(test_stream_and_digital_stream_dispatch);
     RUN_TEST(test_command_name_must_be_a_whole_word);
