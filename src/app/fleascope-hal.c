@@ -461,6 +461,22 @@ void set_waiting_pin(bool waiting)
     pin_set(PIN_E3, pin_type_digital_output, waiting);
 }
 
+// Turn OC1..OC4 (adc triggers) off, route OC1-OC6 back to their output
+// pins and drop the capturing/waiting indicator pins.
+void capture_oc_release(void)
+{
+    // N.B. turn OCs off before reassigning to pins!
+    OC_OFF(1, while(OC1CONbits.ON));
+    OC_OFF(2, while(OC2CONbits.ON));
+    OC_OFF(3, while(OC3CONbits.ON));
+    OC_OFF(4, while(OC4CONbits.ON));
+
+    pin_oc_route();
+
+    set_capturing_pin(false);  // we are no longer capturing
+    set_waiting_pin(false);  // we are no longer waiting for trigger
+}
+
 void stop_T3(void)
 {
    T3CONCLR = _T3CON_ON_MASK;
