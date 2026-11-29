@@ -10,6 +10,7 @@
 
 #define SAMPLES  (2000*MSPS/20)  // approximate width of display canvas
 #define EXTRA  200  // extra samples in case web page wants to fine-scale
+#define AUTO_TRIGGER_LOOPS  1000000  // auto-trigger timeout; XXX -- tune this!
 
 // command line:
 // <sampleinterval> [+-=](<voltage>|0x<bits>) [<slew>|0x<mask>] [<delaysamples>]
@@ -136,21 +137,25 @@ vtopbits(int bits)
     return ((bits&0x01f8)<<7) | ((bits&0x0007)<<4);
 }
 
+// delay a sub-ms random time to make a better demo with 1kHz test signal on auto/level trigger!
 static void
-wait_for_analog_trigger(TriggerEdge edge)
+random_trigger_delay(void)
 {
     int i;
     int r;
-    int loop;
-    int loops;
 
-    loops = 1000000;  // XXX -- tune this!
-
-    // delay a sub-ms random time to make a better demo with 1kHz test signal on auto/level trigger!
     r = (int)(random_32()%(uint32)blips_per_ms);
     for (i = 0; i < r; i++) {
         blip();
     }
+}
+
+static void
+wait_for_analog_trigger(TriggerEdge edge)
+{
+    int loop;
+
+    random_trigger_delay();
 
     loop = 0;
 
@@ -161,7 +166,7 @@ wait_for_analog_trigger(TriggerEdge edge)
 
     switch (edge) {
         case AUTO:
-            while (!CM1CONbits.COUT && loop++ <= loops && run_stop) {
+            while (!CM1CONbits.COUT && loop++ <= AUTO_TRIGGER_LOOPS && run_stop) {
             }
             break;
         case LEVEL_AKA_MATCHING:
@@ -182,18 +187,9 @@ wait_for_analog_trigger(TriggerEdge edge)
 static void
 wait_for_digital_trigger(TriggerEdge edge, int number2, int number3)
 {
-    int i;
-    int r;
     int loop;
-    int loops;
 
-    loops = 1000000;  // XXX -- tune this!
-
-    // delay a sub-ms random time to make a better demo with 1kHz test signal on auto/level trigger!
-    r = (int)(random_32()%(uint32)blips_per_ms);
-    for (i = 0; i < r; i++) {
-        blip();
-    }
+    random_trigger_delay();
 
     loop = 0;
 
@@ -208,7 +204,7 @@ wait_for_digital_trigger(TriggerEdge edge, int number2, int number3)
 
     switch (edge) {
     case AUTO:
-        while ((PORTB & (uint32)number3x) != (uint32)number2x && loop++ <= loops && run_stop) {
+        while ((PORTB & (uint32)number3x) != (uint32)number2x && loop++ <= AUTO_TRIGGER_LOOPS && run_stop) {
         }
         break;
     case LEVEL_AKA_MATCHING:
