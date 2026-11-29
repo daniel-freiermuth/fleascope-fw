@@ -52,8 +52,10 @@ pin_declare_internal(IN int pin_number, IN int pin_type, IN bool user)
         declared[pin_number/8] |= 1 << (pin_number%8);
     }
 
-    // N.B. we do not enable pullups on any pins scanned by ADC because doing so causes other scanned ADCs
-    //      to get the wrong values (if the pullup pins are floating) -- I don't understand why!
+    // N.B. the general-purpose header pins a1-a8 (ports E and G) get no pull-up as digital
+    //      inputs: they are user-facing, and a 7-22 kOhm pull-up biases circuits wired to them,
+    //      as it did on the port B inputs (bug #3, I2C). Their pull-ups were first removed in
+    //      2.27e because they upset the shared ADC scan of a1-a8, which no longer exists.
 
     // configure the PIC32 pin for the requested function
     switch (pin_port(pin_number, &offset)) {
@@ -97,7 +99,6 @@ pin_declare_internal(IN int pin_number, IN int pin_type, IN bool user)
             CNPUECLR = 1 << offset;
             if (pin_type == pin_type_digital_input) {
                 ANSELECLR = 1 << offset;
-                //CNPUESET = 1 << offset;  // XXX -- WHY DOES THIS BREAK TOASTER ANALOG INPUT???
                 TRISESET = 1 << offset;
             } else {
                 // output
@@ -109,7 +110,6 @@ pin_declare_internal(IN int pin_number, IN int pin_type, IN bool user)
             CNPUGCLR = 1 << offset;
             if (pin_type == pin_type_digital_input) {
                 ANSELGCLR = 1 << offset;
-                //CNPUGSET = 1 << offset;  // XXX -- WHY DOES THIS BREAK TOASTER ANALOG INPUT???
                 TRISGSET = 1 << offset;
             } else {
                 // output
@@ -285,17 +285,13 @@ pin_initialize(void)
     // reset declared pins and the boot pin mapping
     pin_clear();
     
-    // N.B. we do not enable pullups on any pins scanned by ADC because doing so causes other scanned ADCs
-    //      to get the wrong values (if the pullup pins are floating) -- I don't understand why!
-
-    // N.B. ports ABC setup in scope.c; ports EG setup in pin.c
+    // N.B. ports ABC setup in fleascope-hal.c; ports EG (a1-a8: inputs without pull-ups, see
+    //      pin_declare_internal()) here
     TRISE = 0xffff;
     ANSELE = 0x0000;
-    //CNPUE = ~ANSELE;  // keep inputs at low power  // XXX -- WHY DOES THIS BREAK TOASTER ANALOG INPUT???
 
     TRISG = 0xffff;
     ANSELG = 0x0000;
-    //CNPUG = ~ANSELG;  // keep inputs at low power  // XXX -- WHY DOES THIS BREAK TOASTER ANALOG INPUT???
 
     // load up our pin assignments
     for (i = 0; i < pin_assignment_max; i++) {
