@@ -35,6 +35,10 @@ All notable changes to the firmware are documented here.
   `handle_ep0_data()` for EP0 data stage packets, `start_control_in()` for the three copies of
   the data1 IN enqueue and `arm_setup_token()` for the two copies of the SETUP re-arm. The
   register writes and their order are unchanged.
+- The line editor's `accumulate()` in `src/platform/terminal.c` is split up: `edit_key()` applies
+  an editing key, `history_step()` walks the history for Up (-1) and Down (+1),
+  `delete_at_cursor()` is shared by Backspace and Delete, and `insert_keys()` inserts printable
+  characters. Line editing and its echo are unchanged.
 
 ### Fixed
 - **Numeric arguments must end at a space or the end of the line.** A number stopped at its
