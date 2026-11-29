@@ -11,6 +11,10 @@ All notable changes to the firmware are documented here.
   report samples from before the trigger, e.g. `scope 10 +512 0 -1000`.
 
 ### Changed
+- **`scope` and `stream` leave the general-purpose pins a0–a8 alone.** Both made them low
+  outputs until reset, for scope's loopback test pattern (each pin pulsed after the trigger
+  when pin s1 was held low, for a test jig that is not used). The pattern is removed, and
+  circuits wired to a0–a8 no longer see them driven low after the first capture.
 - **`scope` samples continuously while waiting for the trigger**; before, sampling started at
   the trigger. Trigger events are latched in hardware (comparator `CEVT`, PORTB change
   notification on only the pins that can change the digital condition next) and timestamped

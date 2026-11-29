@@ -307,26 +307,6 @@ wait_for_samples(int end)
     }
 }
 
-// generate test pattern for loopback testing from a* to b* right after the trigger
-static void
-loopback_test_pattern(void)
-{
-    int i;
-
-    if (pin_get(PIN_S1, pin_type_digital_input) == 1) {
-        return;
-    }
-
-    for (i = 0; i < 9; i++) {
-        pin_set(PIN_A0+i, pin_type_digital_output, 1);
-        pin_set(PIN_A0+i, pin_type_digital_output, 0);
-    }
-
-    // resume timer interrupts
-    // XXX -- should this be after sample complete???
-    IEC0bits.T1IE = 1;
-}
-
 // The sample at which the analog crossing latched by the comparator happened; see
 // scope_analog_crossing().
 static int
@@ -454,7 +434,6 @@ void scope(int sample_length, TriggerEdge edge, TriggerChannel channel, int trig
         detected = get_sample_position();
 
         set_capturing_pin(true);  // we have triggered
-        loopback_test_pattern();
 
         if (analog == ANALOG_CROSSED) {
             trigger = locate_analog_crossing(scope_same_epoch(armed, detected, CURRENT_REBASE), detected,

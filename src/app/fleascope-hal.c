@@ -213,16 +213,10 @@ void stamp_stop(void)
     T5CONCLR = _T5CON_ON_MASK;
 }
 
-// test-pattern outputs A0..A8 and the waiting/capturing indicators E2/E3
-void
-declare_scope_pins(void)
+// the waiting/capturing indicators E2/E3 (declaring them also turns off their pull-ups)
+static void
+declare_indicator_pins(void)
 {
-    int i;
-
-    for (i = 0; i < 9; i++) {
-        pin_declare(PIN_A0+i, pin_type_digital_output);
-    }
-
     pin_declare(PIN_E2, pin_type_digital_output);
     pin_declare(PIN_E3, pin_type_digital_output);
 }
@@ -343,10 +337,11 @@ scope_initialize(void)
     CNPUB = 0x0080;             // enable pullup only for a0(not AN0)/RB7
 
     // Let the pull-up charge the pin before reading it. Two Nop()s (17 ns)
-    // were not enough when a0 starts at 0 V: scope and stream drive it low as
-    // an output, so a reset or upgrade right after a capture read it as
-    // grounded and came up in WinUSB mode, without a serial port. 1 ms is far
-    // longer than the pull-up needs. Interrupts are still off here, so delay()
+    // were not enough when a0 started at 0 V: scope and stream used to drive
+    // it low as an output, so a reset or upgrade right after a capture read it
+    // as grounded and came up in WinUSB mode, without a serial port. Captures
+    // no longer drive a0, but the pin can still start out discharged. 1 ms is
+    // far longer than the pull-up needs. Interrupts are still off here, so delay()
     // busy-waits with the loop count main() just calibrated.
     delay(1);
 
@@ -587,7 +582,7 @@ void capture_board_claim(void)
 {
     configure_pmd_once();
 
-    declare_scope_pins();
+    declare_indicator_pins();
 
     set_capturing_pin(false);
     set_waiting_pin(false);
