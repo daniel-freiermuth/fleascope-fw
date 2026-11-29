@@ -10,6 +10,7 @@
 
 #define SAMPLES  (2000*MSPS/20)  // approximate width of display canvas
 #define EXTRA  200  // extra samples in case web page wants to fine-scale
+#define CAPTURE_SAMPLES  (SAMPLES+EXTRA)  // samples captured after wait_samples and sent to host
 #define AUTO_TRIGGER_LOOPS  1000000  // auto-trigger timeout; XXX -- tune this!
 
 // command line:
@@ -243,7 +244,7 @@ wait_for_end(uint wait_samples)
     }
 
     // wait for trigger and post samples; kill time and go easy on the bus
-    while (run_stop && get_current() < wait_samples+SAMPLES+EXTRA) {
+    while (run_stop && get_current() < wait_samples+CAPTURE_SAMPLES) {
         // XXX -- this causes possible power supply noise on 2.6 hacked to use unregulated +/-5V for op amp
         //__asm__("wait");
         if (! once) {
@@ -288,7 +289,7 @@ send_result(uint wait_samples)
     short(* bitsbuffer)[BITS_BUFFER_SAMPLES] = get_bits_buffer();
     short* adcbuffer = get_adc_buffer();
 
-    for (i = (int)wait_samples; (uint)i < wait_samples+SAMPLES+EXTRA; i++) {
+    for (i = (int)wait_samples; (uint)i < wait_samples+CAPTURE_SAMPLES; i++) {
         bits = bitsbuffer[i%INTERLEAVE][(i/INTERLEAVE)%get_bitbuffer_length()];
         printf("%d,%x\n", adcbuffer[i%get_adcbuffer_length()], (uint)ptovbits(bits));
     }
