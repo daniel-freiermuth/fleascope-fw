@@ -134,7 +134,20 @@ configure_pmd_once(void)
     }
 }
 
-
+// Configure dma channel n to copy PORTB into bitsbuffer[n], one 2 byte cell
+// per irq event, block after block.
+#define BITS_DMA_PORTB(n, irq) \
+    do { \
+        DCH##n##SSIZ = 2;  /* source buffer size */ \
+        DCH##n##SSA = (uint32)KVA_TO_PA(&PORTB);  /* source address */ \
+        DCH##n##DSIZ = sizeof(bitsbuffer[n]);  /* dest buffer size */ \
+        DCH##n##DSA = (uint32)KVA_TO_PA(bitsbuffer[n]);  /* dest address */ \
+        DCH##n##CSIZ = 2;  /* 2 byte cell transfer on event */ \
+        DCH##n##ECONbits.CHSIRQ = (irq); \
+        DCH##n##ECONbits.SIRQEN = 1; \
+        DCH##n##CONbits.CHPRI = 3;  /* higher prio than wave */ \
+        DCH##n##CONbits.CHAEN = 1;  /* run block after block! */ \
+    } while (0)
 
 void
 scope_initialize(void)
@@ -232,55 +245,11 @@ scope_initialize(void)
 
     DMACONbits.ON = 1;
 
-    DCH0SSIZ = 2;  // source buffer size
-    DCH0SSA = (uint32)KVA_TO_PA(&PORTB);  // source address
-    DCH0DSIZ = sizeof(bitsbuffer[0]);  // dest buffer size
-    DCH0DSA = (uint32)KVA_TO_PA(bitsbuffer[0]);  // dest address
-    DCH0CSIZ = 2;  // 2 byte cell transfer on event
-    DCH0ECONbits.CHSIRQ = 7;  // OC1 is event
-    DCH0ECONbits.SIRQEN = 1;
-    DCH0CONbits.CHPRI = 3;  // higher prio than wave
-    DCH0CONbits.CHAEN = 1;  // run block after block!
-
-    DCH1SSIZ = 2;  // source buffer size
-    DCH1SSA = (uint32)KVA_TO_PA(&PORTB);  // source address
-    DCH1DSIZ = sizeof(bitsbuffer[1]);  // dest buffer size
-    DCH1DSA = (uint32)KVA_TO_PA(bitsbuffer[1]);  // dest address
-    DCH1CSIZ = 2;  // 2 byte cell transfer on event
-    DCH1ECONbits.CHSIRQ = 12;  // OC2 is event
-    DCH1ECONbits.SIRQEN = 1;
-    DCH1CONbits.CHPRI = 3;  // higher prio than wave
-    DCH1CONbits.CHAEN = 1;  // run block after block!
-
-    DCH2SSIZ = 2;  // source buffer size
-    DCH2SSA = (uint32)KVA_TO_PA(&PORTB);  // source address
-    DCH2DSIZ = sizeof(bitsbuffer[2]);  // dest buffer size
-    DCH2DSA = (uint32)KVA_TO_PA(bitsbuffer[2]);  // dest address
-    DCH2CSIZ = 2;  // 2 byte cell transfer on event
-    DCH2ECONbits.CHSIRQ = 17;  // OC3 is event
-    DCH2ECONbits.SIRQEN = 1;
-    DCH2CONbits.CHPRI = 3;  // higher prio than wave
-    DCH2CONbits.CHAEN = 1;  // run block after block!
-
-    DCH3SSIZ = 2;  // source buffer size
-    DCH3SSA = (uint32)KVA_TO_PA(&PORTB);  // source address
-    DCH3DSIZ = sizeof(bitsbuffer[3]);  // dest buffer size
-    DCH3DSA = (uint32)KVA_TO_PA(bitsbuffer[3]);  // dest address
-    DCH3CSIZ = 2;  // 2 byte cell transfer on event
-    DCH3ECONbits.CHSIRQ = 22;  // OC4 is event
-    DCH3ECONbits.SIRQEN = 1;
-    DCH3CONbits.CHPRI = 3;  // higher prio than wave
-    DCH3CONbits.CHAEN = 1;  // run block after block!
-
-    DCH4SSIZ = 2;  // source buffer size
-    DCH4SSA = (uint32)KVA_TO_PA(&PORTB);  // source address
-    DCH4DSIZ = sizeof(bitsbuffer[4]);  // dest buffer size
-    DCH4DSA = (uint32)KVA_TO_PA(bitsbuffer[4]);  // dest address
-    DCH4CSIZ = 2;  // 2 byte cell transfer on event
-    DCH4ECONbits.CHSIRQ = 14;  // TMR3 is event
-    DCH4ECONbits.SIRQEN = 1;
-    DCH4CONbits.CHPRI = 3;  // higher prio than wave
-    DCH4CONbits.CHAEN = 1;  // run block after block!
+    BITS_DMA_PORTB(0, 7);  // OC1 is event
+    BITS_DMA_PORTB(1, 12);  // OC2 is event
+    BITS_DMA_PORTB(2, 17);  // OC3 is event
+    BITS_DMA_PORTB(3, 22);  // OC4 is event
+    BITS_DMA_PORTB(4, 14);  // TMR3 is event
 }
 
 // scraped from flea-scope measuring fg-100!
