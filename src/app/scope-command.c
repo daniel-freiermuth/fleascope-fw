@@ -60,8 +60,7 @@ static int setup_capture_timer_scope(int number1) {
     assert(t > 1 && t < 0x10000);  // 16 bit register
 
     // use 100% of T3 trigger for adc4
-    T3CONCLR = _T3CON_ON_MASK;
-    g++;
+    stop_T3();
     TMR3 = 0;
     PR3 = (uint32)(t-1);
     T3CON = timer_b_tckps(ps) << _T3CON_TCKPS_POSITION;  // 1:ps prescale
@@ -77,7 +76,7 @@ static int setup_capture_timer_scope(int number1) {
     return 0;
 }
 
-// prepare for DMA to capture samples imminently -- THIS IS EVERYTHING EXCEPT "T3CONSET = _T3CON_ON_MASK;"
+// prepare for DMA to capture samples imminently -- THIS IS EVERYTHING EXCEPT start_T3()
 static void
 prepare_dma_scope(void)
 {
@@ -264,8 +263,7 @@ wait_for_end(uint wait_samples)
 
 static void stop_capture_scope(void) {
     // N.B. THIS STOPS EVERYTHING!
-    T3CONCLR = _T3CON_ON_MASK;
-    g++;
+    stop_T3();
 
     disable_adc_dma();
 
@@ -333,7 +331,7 @@ void scope(int sample_length, TriggerEdge edge, TriggerChannel channel, int trig
 
     if (run_stop) {
         // N.B. THIS STARTS EVERYTHING GOING!!!  ADCs, ADC DMA, DIGITAL DMA, ETC.!
-        T3CONSET = _T3CON_ON_MASK;
+        start_T3();
 
         set_capturing_pin(true);  // we have triggered
     }
