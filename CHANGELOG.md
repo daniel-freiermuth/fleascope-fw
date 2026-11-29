@@ -111,6 +111,11 @@ All notable changes to the firmware are documented here.
   `read16`, `read_n_bytes`, `write_n_bytes`, `byteswap` with the `TF_BIG` macro, `tailtrim`,
   `strncat`, `strstr`, `memcmp`, `isalnum`, `isalpha`, `isupper`, `islower`, and the
   `get_sr`/`set_sr` prototypes that had no definition. No behaviour change.
+- The unreachable "free-run" result of the `digital_stream` Timer3 setup:
+  `ds_timer_config()` in `src/app/fleascope-calc.h` and `setup_timer_digital_stream()` return
+  a bool (false: period too large) instead of -1/0/1, without the `us_per_sample <= 0`,
+  `bus_mhz > 0` and `t < 2` guards (the caller only arms the timer for `us_per_sample` ≥ 1 and
+  the bus clock is 120 MHz). `us_per_sample` 0 or omitted still free-runs. No behaviour change.
 
 ### Fixed
 - **Ctrl-C stops a capture when another line came in the same USB packet.** A complete

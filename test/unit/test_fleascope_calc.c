@@ -92,18 +92,14 @@ test_ds_timer_limits(void)
     max = ds_max_us_per_sample(BUS_MHZ);
     TEST_ASSERT_EQUAL_INT(139808, max);
 
-    // 0 and negative mean free-running (no timer)
-    TEST_ASSERT_EQUAL_INT(0, ds_timer_config(0, BUS_MHZ, &tckps, &pr3));
-    TEST_ASSERT_EQUAL_INT(0, ds_timer_config(-1, BUS_MHZ, &tckps, &pr3));
+    TEST_ASSERT_FALSE(ds_timer_config(max + 1, BUS_MHZ, &tckps, &pr3));
+    TEST_ASSERT_FALSE(ds_timer_config(1000000, BUS_MHZ, &tckps, &pr3));
+    TEST_ASSERT_FALSE(ds_timer_config(0x7fffffff, BUS_MHZ, &tckps, &pr3));
 
-    TEST_ASSERT_EQUAL_INT(-1, ds_timer_config(max + 1, BUS_MHZ, &tckps, &pr3));
-    TEST_ASSERT_EQUAL_INT(-1, ds_timer_config(1000000, BUS_MHZ, &tckps, &pr3));
-    TEST_ASSERT_EQUAL_INT(-1, ds_timer_config(0x7fffffff, BUS_MHZ, &tckps, &pr3));
-
-    TEST_ASSERT_EQUAL_INT(1, ds_timer_config(max, BUS_MHZ, &tckps, &pr3));
+    TEST_ASSERT_TRUE(ds_timer_config(max, BUS_MHZ, &tckps, &pr3));
     TEST_ASSERT_EQUAL_INT(7, tckps);
     TEST_ASSERT_EQUAL_INT(65534, pr3);
-    TEST_ASSERT_EQUAL_INT(1, ds_timer_config(1, BUS_MHZ, &tckps, &pr3));
+    TEST_ASSERT_TRUE(ds_timer_config(1, BUS_MHZ, &tckps, &pr3));
     TEST_ASSERT_EQUAL_INT(0, tckps);
     TEST_ASSERT_EQUAL_INT(119, pr3);
 }
@@ -118,15 +114,15 @@ test_ds_timer_every_period_smallest_prescaler(void)
     int us;
     int tckps;
     int pr3;
-    int rv;
+    bool ok;
     int t;
     int ps;
 
     max = ds_max_us_per_sample(BUS_MHZ);
     for (us = 1; us <= max; us++) {
-        rv = ds_timer_config(us, BUS_MHZ, &tckps, &pr3);
-        snprintf(msg, sizeof(msg), "us %d -> rv %d tckps %d pr3 %d", us, rv, tckps, pr3);
-        TEST_ASSERT_TRUE_MESSAGE(rv == 1 && tckps >= 0 && tckps <= 7 && pr3 >= 1 && pr3 <= 65535, msg);
+        ok = ds_timer_config(us, BUS_MHZ, &tckps, &pr3);
+        snprintf(msg, sizeof(msg), "us %d -> ok %d tckps %d pr3 %d", us, ok, tckps, pr3);
+        TEST_ASSERT_TRUE_MESSAGE(ok && tckps >= 0 && tckps <= 7 && pr3 >= 1 && pr3 <= 65535, msg);
 
         t = us * BUS_MHZ;
         ps = prescale[tckps];

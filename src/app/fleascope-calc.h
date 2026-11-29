@@ -116,31 +116,23 @@ ds_max_us_per_sample(int bus_mhz)
     return 65535 * 256 / bus_mhz;
 }
 
-// Timer3 setup for sampling every us_per_sample microseconds.
-// Returns -1 if the period is unreachable (us_per_sample above
-// ds_max_us_per_sample), 0 to free-run without the timer, or 1 with *tckps
-// and *pr3 set to the T3CON prescaler code and the PR3 value.
-static inline int
+// Timer3 setup for sampling every us_per_sample (>= 1) microseconds.
+// Returns false if the period is unreachable (us_per_sample above
+// ds_max_us_per_sample), otherwise true with *tckps and *pr3 set to the
+// T3CON prescaler code and the PR3 value.
+static inline bool
 ds_timer_config(int us_per_sample, int bus_mhz, int *tckps, int *pr3)
 {
     int ps;
     int t;
 
-    if (us_per_sample <= 0) {
-        return 0;
-    }
-
     // Reject periods the timer cannot reach even with the 1:256 prescaler.
     // This limit (65535 * 256 / bus_mhz) is far below INT_MAX / bus_mhz, so
     // it also keeps the multiplication below from overflowing.
-    if (bus_mhz > 0 && us_per_sample > ds_max_us_per_sample(bus_mhz)) {
-        return -1;
+    if (us_per_sample > ds_max_us_per_sample(bus_mhz)) {
+        return false;
     }
     t = us_per_sample * bus_mhz;
-
-    if (t < 2) {
-        return 0;
-    }
 
     // Type B timer prescalers: TCKPS 0..7 -> 1:1,2,4,8,16,32,64,256.
     // Pick the smallest one that fits PR3; the guard above ensures 1:256 does.
@@ -151,7 +143,7 @@ ds_timer_config(int us_per_sample, int bus_mhz, int *tckps, int *pr3)
         ps = (*tckps == 7) ? 256 : (1 << *tckps);
     }
     *pr3 = t / ps - 1;
-    return 1;
+    return true;
 }
 
 // Stores the virtual channel numbers selected by channel_mask, lowest
