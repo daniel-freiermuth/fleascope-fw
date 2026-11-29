@@ -178,6 +178,131 @@ echo_tail(void)
     }
 }
 
+// delete the character under the cursor from command
+static void
+delete_at_cursor(void)
+{
+    memmove(command+cursor, command+cursor+1, sizeof(command)-(size_t)cursor-1);
+}
+
+// recall the next non-empty history line, older for dir -1 and newer for
+// dir +1, and redraw the command line with it
+static void
+history_step(int dir)
+{
+    int n;
+
+    if (dir < 0 && hist_first) {
+        hist_out = HISTWRAP(hist_in-1);
+    } else {
+        hist_out = HISTWRAP(hist_out+dir);
+    }
+    hist_first = false;
+    for (n = 0; n < NHIST; n++) {
+        if (history[hist_out][0]) {
+            break;
+        }
+        hist_out = HISTWRAP(hist_out+dir);
+    }
+    if (n != NHIST) {
+        echo_cursor_home();
+        echo_append(KEY_CLEAR);
+        strcpy(command, history[hist_out]);
+
+        // reprint the line
+        echo_append(command);
+        cursor = (int)strlen(command);
+    }
+}
+
+// apply one editing key to command and echo its effect
+static void
+edit_key(byte code)
+{
+    char seq[16];
+
+    switch (code) {
+        case KEY_RIGHT:
+            if ((size_t)cursor < strlen(command)) {
+                echo_append(keycodes[KEY_RIGHT].keys);
+                cursor++;
+            }
+            break;
+        case KEY_LEFT:
+            if (cursor) {
+                echo_append(keycodes[KEY_LEFT].keys);
+                cursor--;
+            }
+            break;
+
+        case KEY_UP:
+            history_step(-1);
+            break;
+        case KEY_DOWN:
+            history_step(1);
+            break;
+        case KEY_HOME:
+            echo_cursor_home();
+            break;
+        case KEY_END:
+            if ((int)strlen(command) != cursor) {
+                snprintf(seq, sizeof(seq), KEYS_RIGHT, (int)strlen(command)-cursor);
+                echo_append(seq);
+                cursor = (int)strlen(command);
+            }
+            break;
+        case KEY_BS_DEL:
+        case KEY_BS:
+            if (cursor) {
+                echo_append(keycodes[KEY_LEFT].keys);
+                echo_append(KEY_DELETE);
+                cursor--;
+                delete_at_cursor();
+            }
+            break;
+        case KEY_DEL:
+            if (command[cursor]) {
+                echo_append(KEY_DELETE);
+                delete_at_cursor();
+            }
+            break;
+        default:
+            assert(0);
+            break;
+    }
+}
+
+// insert the printable characters among keys[0..ki) at the cursor and echo
+// them; the rest of the line is left in tail to be reprinted
+static void
+insert_keys(void)
+{
+    int i;
+    int n;
+    int orig;
+
+    orig = cursor;
+    for (i = 0; i < ki; i++) {
+        if (isprint(keys[i])) {
+            n = (int)strlen(command);
+            if ((size_t)n < sizeof(command)-1) {
+                memmove(command+cursor+1, command+cursor, (size_t)(n+1-cursor));
+                command[cursor] = keys[i];
+                cursor++;
+                assert((size_t)cursor <= sizeof(command)-1);
+            }
+        }
+    }
+
+    if (cursor > orig) {
+        // print the new characters
+        echo_addn(command+orig, (size_t)(cursor-orig));
+
+        // N.B. the remainder of the line still needs to be reprinted!
+        strcpy(tail, command+cursor);
+    }
+}
+
 // this function implements the command line editing functionality
 // of the console, by accumulating one character at a time from the
 // console.
@@ -186,9 +311,6 @@ void
 accumulate(char c)
 {
     int i;
-    int n;
-    char seq[16];
-    int orig;
     int again;
 
     assert(gpl() >= SPL_USB);
@@ -219,81 +341,7 @@ accumulate(char c)
 
                 // full match
                 echo_tail();
-                switch (keycodes[i].code) {
-                    case KEY_RIGHT:
-                        if ((size_t)cursor < strlen(command)) {
-                            echo_append(keycodes[KEY_RIGHT].keys);
-                            cursor++;
-                        }
-                        break;
-                    case KEY_LEFT:
-                        if (cursor) {
-                            echo_append(keycodes[KEY_LEFT].keys);
-                            cursor--;
-                        }
-                        break;
-
-                    case KEY_UP:
-                    case KEY_DOWN:
-                        if (keycodes[i].code == KEY_UP) {
-                            if (hist_first) {
-                                hist_out = HISTWRAP(hist_in-1);
-                            } else {
-                                hist_out = HISTWRAP(hist_out-1);
-                            }
-                        } else {
-                            hist_out = HISTWRAP(hist_out+1);
-                        }
-                        hist_first = false;
-                        for (n = 0; n < NHIST; n++) {
-                            if (history[hist_out][0]) {
-                                break;
-                            }
-                            if (keycodes[i].code == KEY_UP) {
-                                hist_out = HISTWRAP(hist_out-1);
-                            } else {
-                                hist_out = HISTWRAP(hist_out+1);
-                            }
-                        }
-                        if (n != NHIST) {
-                            echo_cursor_home();
-                            echo_append(KEY_CLEAR);
-                            strcpy(command, history[hist_out]);
-
-                            // reprint the line
-                            echo_append(command);
-                            cursor = (int)strlen(command);
-                        }
-                        break;
-                    case KEY_HOME:
-                        echo_cursor_home();
-                        break;
-                    case KEY_END:
-                        if ((int)strlen(command) != cursor) {
-                            snprintf(seq, sizeof(seq), KEYS_RIGHT, (int)strlen(command)-cursor);
-                            echo_append(seq);
-                            cursor = (int)strlen(command);
-                        }
-                        break;
-                    case KEY_BS_DEL:
-                    case KEY_BS:
-                        if (cursor) {
-                            echo_append(keycodes[KEY_LEFT].keys);
-                            echo_append(KEY_DELETE);
-                            cursor--;
-                            memmove(command+cursor, command+cursor+1, sizeof(command)-(size_t)cursor-1);
-                        }
-                        break;
-                    case KEY_DEL:
-                        if (command[cursor]) {
-                            echo_append(KEY_DELETE);
-                            memmove(command+cursor, command+cursor+1, sizeof(command)-(size_t)cursor-1);
-                        }
-                        break;
-                    default:
-                        assert(0);
-                        break;
-                }
+                edit_key(keycodes[i].code);
                 ki = 0;
                 return;
             }
@@ -309,26 +357,7 @@ accumulate(char c)
         }
 
         // process printable characters
-        orig = cursor;
-        for (i = 0; i < ki; i++) {
-            if (isprint(keys[i])) {
-                n = (int)strlen(command);
-                if ((size_t)n < sizeof(command)-1) {
-                    memmove(command+cursor+1, command+cursor, (size_t)(n+1-cursor));
-                    command[cursor] = keys[i];
-                    cursor++;
-                    assert((size_t)cursor <= sizeof(command)-1);
-                }
-            }
-        }
-
-        if (cursor > orig) {
-            // print the new characters
-            echo_addn(command+orig, (size_t)(cursor-orig));
-
-            // N.B. the remainder of the line still needs to be reprinted!
-            strcpy(tail, command+cursor);
-        }
+        insert_keys();
 
         ki = 0;
     } while (again);
