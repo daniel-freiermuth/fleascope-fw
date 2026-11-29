@@ -305,14 +305,10 @@ static void
 undo_board_config(void)
 {
     // N.B. turn OCs off before reassigning to pins!
-    OC1CONbits.ON = 0;
-    g++;
-    OC2CONbits.ON = 0;
-    g++;
-    OC3CONbits.ON = 0;
-    g++;
-    OC4CONbits.ON = 0;
-    g++;
+    OC_OFF(1, g++);
+    OC_OFF(2, g++);
+    OC_OFF(3, g++);
+    OC_OFF(4, g++);
 
     pin_oc_route();
 

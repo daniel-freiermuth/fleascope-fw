@@ -6,13 +6,20 @@
 #define DMA_HALF_SAMPLES  (1 << ADC_DMABL)  // samples per adc in each dmabuffer half
 #define BITS_BUFFER_SAMPLES  (2*DMA_HALF_SAMPLES*10)  // samples per adc in bitsbuffer (ten full dmabuffers)
 
+// Turn output compare n off; settle runs after the module is turned off,
+// before anything reuses it (reprogramming it or rerouting its pin).
+#define OC_OFF(n, settle) \
+    do { \
+        OC##n##CONbits.ON = 0; \
+        settle; \
+    } while (0)
+
 // Configure output compare n as an adc trigger on timer 3: initial low,
 // continuous high pulses from compare value r to rs. settle runs after the
 // module is turned off and before it is reprogrammed.
 #define OC_PULSE_T3(n, r, rs, settle) \
     do { \
-        OC##n##CONbits.ON = 0; \
-        settle; \
+        OC_OFF(n, settle); \
         OC##n##CONbits.OCTSEL = 1;  /* timer 3 */ \
         OC##n##CONbits.OCM = 5;  /* initial low, continuous high pulses */ \
         OC##n##R = (r); \

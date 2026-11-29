@@ -164,14 +164,10 @@ static void
 restore_board(void)
 {
     // N.B. turn OCs off before reassigning to pins!
-    OC1CONbits.ON = 0;
-    while(OC1CONbits.ON);
-    OC2CONbits.ON = 0;
-    while(OC2CONbits.ON);
-    OC3CONbits.ON = 0;
-    while(OC3CONbits.ON);
-    OC4CONbits.ON = 0;
-    while(OC4CONbits.ON);
+    OC_OFF(1, while(OC1CONbits.ON));
+    OC_OFF(2, while(OC2CONbits.ON));
+    OC_OFF(3, while(OC3CONbits.ON));
+    OC_OFF(4, while(OC4CONbits.ON));
 
     pin_oc_route();
 
