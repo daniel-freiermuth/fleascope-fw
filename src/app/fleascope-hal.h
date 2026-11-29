@@ -55,6 +55,7 @@ void disable_adc_dma(void);
 void set_capturing_pin(bool capturing);
 void set_waiting_pin(bool waiting);
 void capture_begin(void);
+void capture_board_claim(void);
 void capture_oc_release(void);
 int get_bitbuffer_length(void);
 int get_adcbuffer_length(void);

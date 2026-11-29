@@ -469,6 +469,21 @@ void capture_begin(void)
     terminal_command_ack_discard();
 }
 
+// Clock, pin and route setup for an analog capture (scope/stream): raise the
+// waiting indicator pin and unroute OC1-OC6 from their output pins while the
+// OCs act as internal ADC triggers. Undone by capture_oc_release().
+void capture_board_claim(void)
+{
+    configure_pmd_once();
+
+    declare_scope_pins();
+
+    set_capturing_pin(false);  // we are waiting for trigger
+    set_waiting_pin(true);  // we are waiting for trigger
+
+    pin_oc_unroute();
+}
+
 // Turn OC1..OC4 (adc triggers) off, route OC1-OC6 back to their output
 // pins and drop the capturing/waiting indicator pins.
 void capture_oc_release(void)
