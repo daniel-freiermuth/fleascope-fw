@@ -47,8 +47,8 @@ setup_board_scope(void)
     pin_declare(PIN_E2, pin_type_digital_output);
     pin_declare(PIN_E3, pin_type_digital_output);
 
-    pin_set(PIN_E2, pin_type_digital_output, 0);  // we are waiting for trigger
-    pin_set(PIN_E3, pin_type_digital_output, 1);  // we are waiting for trigger
+    set_capturing_pin(false);  // we are waiting for trigger
+    set_waiting_pin(true);  // we are waiting for trigger
 
     pin_oc_unroute();
 }
@@ -327,8 +327,8 @@ undo_board_config(void)
 
     pin_oc_route();
 
-    pin_set(PIN_E2, pin_type_digital_output, 0);  // we have no longer triggered
-    pin_set(PIN_E3, pin_type_digital_output, 0);  // we are no longer waiting for trigger
+    set_capturing_pin(false);  // we have no longer triggered
+    set_waiting_pin(false);  // we are no longer waiting for trigger
 }
 
 // Entrypoint
@@ -370,9 +370,9 @@ void scope(int sample_length, TriggerEdge edge, TriggerChannel channel, int trig
         // N.B. THIS STARTS EVERYTHING GOING!!!  ADCs, ADC DMA, DIGITAL DMA, ETC.!
         T3CONSET = _T3CON_ON_MASK;
 
-        pin_set(PIN_E2, pin_type_digital_output, 1);  // we have triggered
+        set_capturing_pin(true);  // we have triggered
     }
-    pin_set(PIN_E3, pin_type_digital_output, 0);  // we are no longer waiting for trigger
+    set_waiting_pin(false);  // we are no longer waiting for trigger
 
     wait_for_end((uint)delay_samples);
     // resume timer interrupts
