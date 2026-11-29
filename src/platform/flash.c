@@ -14,6 +14,10 @@
 #undef NVMCON_WR
 #define NVMCON_WR  _NVMCON_WR_MASK
 
+// NVM unlock: same key sequence as SYSKEY_UNLOCK(). A macro, not a function,
+// because flash_upgrade_ram() runs from RAM while flash is erased.
+#define NVMKEY_UNLOCK()  do { NVMKEY = 0; NVMKEY = UNLOCK_KEY1; NVMKEY = UNLOCK_KEY2; } while (0)
+
     // NVMOP can be written only when WREN is zero. So, clear WREN.
     /* Clear and Set, as NVMCON contains status bits and hence need to be accessed atomically.
      * Using bit field access may erroneously cause status bits to get cleared */
@@ -28,9 +32,7 @@
     NVMCONCLR = _NVMCON_NVMOP_MASK; \
     NVMCONSET = ( _NVMCON_NVMOP_MASK & (((uint32_t)(nvmop)) << _NVMCON_NVMOP_POSITION) ); \
     NVMCONSET = _NVMCON_WREN_MASK; \
-    NVMKEY = 0x0; \
-    NVMKEY = 0xAA996655; \
-    NVMKEY = 0x556699AA; \
+    NVMKEY_UNLOCK(); \
     NVMCONSET = _NVMCON_WR_MASK; \
     while (NVMCON & NVMCON_WR) { \
     } \
@@ -197,9 +199,7 @@ flash_upgrade_ram(void)
 
     // N.B. this code generates no relocations so we can run it from RAM!!!
     // un write protect boot memory
-    NVMKEY = 0x0;
-    NVMKEY = 0xAA996655;
-    NVMKEY = 0x556699AA;
+    NVMKEY_UNLOCK();
     NVMBWPCLR = 0x1f1f;
 
     // erase the program flash
