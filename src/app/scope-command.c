@@ -401,6 +401,7 @@ void scope(int sample_length, TriggerEdge edge, TriggerChannel channel, int trig
     assert(delay_samples >= -SCOPE_MAX_PRETRIGGER);
 
     capture_board_claim();
+    set_waiting_pin(true);  // we are waiting for trigger
     if (setup_capture_timer_scope(sample_length) < 0) {
         capture_oc_release();
         return;

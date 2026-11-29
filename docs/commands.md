@@ -131,6 +131,8 @@ after Ctrl-C.
   first. With `bitwidth` 16 every sample is a little-endian 16-bit word.
 - Bits that do not fill a byte when the stream stops are dropped.
 - Like `scope`, `stream` leaves pins a0–a8 as low outputs until reset.
+- Pin e2 is high while streaming; e3 (waiting for a trigger) stays low, as `stream` has no
+  trigger.
 
 USB Full Speed bulk transfers carry at most 1216 kB/s by the specification
 (19 packets of 64 bytes per 1 ms frame); measured with a Linux host, `stream`
