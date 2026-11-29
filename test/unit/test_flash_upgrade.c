@@ -490,6 +490,10 @@ run_upgrade(void)
     TEST_ASSERT_TRUE_MESSAGE(terminal_echo, "echo not back on after a failed upgrade");
     TEST_ASSERT_NULL_MESSAGE(main_command, "failing line not acknowledged");
     TEST_ASSERT_EQUAL_INT(script_pos+1, acks);  // `upgrade` and every line read
+    // every staging erase and word write gave back the IPL and DMA
+    dma_settle();
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, spl_level, "interrupts still held off after a failed upgrade");
+    TEST_ASSERT_FALSE_MESSAGE(dmacon & _DMACON_SUSPEND_MASK, "DMA still suspended after a failed upgrade");
     return false;
 }
 
