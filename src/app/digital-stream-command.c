@@ -26,8 +26,6 @@ setup_board_digital_stream(void)
 {
     configure_pmd_once();
 
-    pin_oc_unroute();
-
     set_waiting_pin(false);
     set_capturing_pin(false);
 }
@@ -99,8 +97,6 @@ digital_stream_data(int channel_mask, bool use_timer,
 static void
 restore_board_digital_stream(void)
 {
-    pin_oc_route();
-
     set_capturing_pin(false);
     set_waiting_pin(false);
 }

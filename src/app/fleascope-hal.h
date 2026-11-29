@@ -11,7 +11,7 @@
 #define CURRENT_REBASE  (INTERLEAVE*BITS_BUFFER_SAMPLES*65536)
 
 // Turn output compare n off; settle runs after the module is turned off,
-// before anything reuses it (reprogramming it or rerouting its pin).
+// before anything reuses it.
 #define OC_OFF(n, settle) \
     do { \
         OC##n##CONbits.ON = 0; \

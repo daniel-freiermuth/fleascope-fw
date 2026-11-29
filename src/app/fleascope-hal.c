@@ -236,7 +236,7 @@ configure_pmd_once(void)
 
         PMD1 = 0x00000310;  // EEMD CTMUMD DAC1
         PMD2 = 0x0013001a;  // OPA5MD OPA2MD OPA1MD, CMP5MD C4MPMD CMP2MD
-        PMD3 = 0xfbc0ffff;  // all OC/IC except OC11MD OC6MD OC5MD OC4MD OC3MD OC2MD OC1MD
+        PMD3 = 0xfbf0ffff;  // all OC/IC except OC11MD (wave) OC4MD OC3MD OC2MD OC1MD (adc triggers)
         PMD4 = 0x0fff01e8;  // all PWM/T except T5 (trigger timestamps) T3 T2 T1
         PMD5 = 0xf20f3f3f;  // all CAN/USB/I2C/SPI/U except USB1
         PMD6 = 0x0f0d0300;  // all QE/PMP/REFO except REFO3 REFO4
@@ -574,10 +574,8 @@ void capture_begin(void)
     terminal_command_ack_discard();
 }
 
-// Clock, pin and route setup for an analog capture (scope/stream): turn both
-// indicator pins off (main() lights them at boot) and unroute OC1-OC6 from
-// their output pins while the OCs act as internal ADC triggers. Undone by
-// capture_oc_release().
+// Clock and pin setup for an analog capture (scope/stream): turn both indicator
+// pins off (main() lights them at boot). Undone by capture_oc_release().
 void capture_board_claim(void)
 {
     configure_pmd_once();
@@ -586,21 +584,16 @@ void capture_board_claim(void)
 
     set_capturing_pin(false);
     set_waiting_pin(false);
-
-    pin_oc_unroute();
 }
 
-// Turn OC1..OC4 (adc triggers) off, route OC1-OC6 back to their output
-// pins and drop the capturing/waiting indicator pins.
+// Turn OC1..OC4 (adc triggers) off and drop the capturing/waiting indicator
+// pins.
 void capture_oc_release(void)
 {
-    // N.B. turn OCs off before reassigning to pins!
     OC_OFF(1, while(OC1CONbits.ON));
     OC_OFF(2, while(OC2CONbits.ON));
     OC_OFF(3, while(OC3CONbits.ON));
     OC_OFF(4, while(OC4CONbits.ON));
-
-    pin_oc_route();
 
     set_capturing_pin(false);  // we are no longer capturing
     set_waiting_pin(false);  // we are no longer waiting for trigger
