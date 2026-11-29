@@ -120,30 +120,6 @@ pin_declare_internal(IN int pin_number, IN int pin_type, IN bool user)
         default:
             break;
     }
-
-    // disable the output compare module driving the pin
-    switch (pin_number) {
-        case PIN_A3:
-            OC5CONCLR = _OC5CON_ON_MASK;
-            break;
-        case PIN_A4:
-            OC6CONCLR = _OC6CON_ON_MASK;
-            break;
-        case PIN_A5:
-            OC3CONCLR = _OC3CON_ON_MASK;
-            break;
-        case PIN_A6:
-            OC4CONCLR = _OC4CON_ON_MASK;
-            break;
-        case PIN_A7:
-            OC2CONCLR = _OC2CON_ON_MASK;
-            break;
-        case PIN_A8:
-            OC1CONCLR = _OC1CON_ON_MASK;
-            break;
-        default:
-            break;
-    }
 }
 
 // this function declares a ram, flash, or pin variable!
@@ -257,10 +233,9 @@ pin_clear(void)
     int i;
 
     // the pin mapping the removed I2C and QSPI drivers restored here; kept so
-    // boot leaves the pins as before (revisit on hardware)
+    // boot leaves the pins as before (revisit on hardware). Not OC2/OC4 to
+    // a7/a6 (RG7/RG8): those are adc triggers, pulsing during every capture.
     I2C1CONbits.ON = false;
-    RPG8R = 5;  // OC4 -> RG8
-    RPG7R = 5;  // OC2 -> RG7
     SPI2CON = 0;
     RPB4R = 4;  // SDO2 -> RB4
     SDI2R = 1;  // RB5 -> SDI2
@@ -298,30 +273,6 @@ pin_assign(int assign, int pin)
     }
 }
 
-// route OC1-OC6 to their output pins
-void
-pin_oc_route(void)
-{
-    RPE14R = 6;  // OC5 -> RE14
-    RPE15R = 6;  // OC6 -> RE15
-    RPG9R = 5;  // OC3 -> RG9
-    RPG8R = 5;  // OC4 -> RG8
-    RPG7R = 5;  // OC2 -> RG7
-    RPG6R = 5;  // OC1 -> RG6
-}
-
-// disconnect OC1-OC6 from their output pins
-void
-pin_oc_unroute(void)
-{
-    RPE14R = 0;  // undo OC5 -> RE14
-    RPE15R = 0;  // undo OC6 -> RE15
-    RPG9R = 0;  // undo OC3 -> RG9
-    RPG8R = 0;  // undo OC4 -> RG8
-    RPG7R = 0;  // undo OC2 -> RG7
-    RPG6R = 0;  // undo OC1 -> RG6
-}
-
 extern void
 pin_initialize(void)
 {
@@ -345,8 +296,6 @@ pin_initialize(void)
     TRISG = 0xffff;
     ANSELG = 0x0000;
     //CNPUG = ~ANSELG;  // keep inputs at low power  // XXX -- WHY DOES THIS BREAK TOASTER ANALOG INPUT???
-
-    pin_oc_route();
 
     // load up our pin assignments
     for (i = 0; i < pin_assignment_max; i++) {
