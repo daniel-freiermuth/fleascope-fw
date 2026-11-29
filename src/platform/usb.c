@@ -227,6 +227,202 @@ static struct setup setup_buffer __attribute__ ((aligned(4)));  // from host
 CASSERT(sizeof(setup_buffer) == SETUP_SIZE);
 static byte next_address;  // set after successful status
 
+// setup always uses data0; following transactions start with data1;
+// prepare to receive setup token
+static
+void
+arm_setup_token(void)
+{
+    endpoints[0].toggle[0] = 0;
+    endpoints[0].toggle[1] = BD_FLAGS_DATA;
+
+    usb_device_enqueue(0, 0, (byte *)&setup_buffer, sizeof(setup_buffer));
+}
+
+// send the first packet of a control IN data stage from data_buffer
+static
+void
+start_control_in(int endpoint)
+{
+    // data phase starts with data1
+    assert(endpoints[endpoint].toggle[1] == BD_FLAGS_DATA);
+    usb_device_enqueue(0, 1, endpoints[endpoint].data_buffer, MIN(endpoints[endpoint].data_length, endpoints[endpoint].packetsize));
+}
+
+// copy the descriptor GET_DESCRIPTOR asks for into data_buffer
+static
+void
+handle_get_descriptor(int endpoint, uint16 value, uint16 length)
+{
+    endpoints[endpoint].data_pid = TOKEN_IN;
+
+    if ((value >> 8) == DEVICE_DESCRIPTOR) {
+        // #1
+        assert(device_descriptor_length && (size_t)device_descriptor_length <= sizeof(endpoints[endpoint].data_buffer));
+        endpoints[endpoint].data_length = MIN(device_descriptor_length, length);
+        memcpy(endpoints[endpoint].data_buffer, device_descriptor, (size_t)endpoints[endpoint].data_length);
+    } else if ((value >> 8) == CONFIGURATION_DESCRIPTOR) {
+        // #2
+        assert(configuration_descriptor_length && (size_t)configuration_descriptor_length <= sizeof(endpoints[endpoint].data_buffer));
+        endpoints[endpoint].data_length = MIN(configuration_descriptor_length, length);
+        memcpy(endpoints[endpoint].data_buffer, configuration_descriptor, (size_t)endpoints[endpoint].data_length);
+    } else if ((value >> 8) == STRING_DESCRIPTOR) {
+        // #4
+        int j;
+        const char *p;
+
+        // find the string descriptor
+        j = usb_string_descriptor_offset(string_descriptor, string_descriptor_length, value & 0xff);
+        if (j == -1) {
+            endpoints[endpoint].data_length = 0;  // what to return here?
+        } else {
+            assert(string_descriptor[j]);
+            endpoints[endpoint].data_length = MIN(string_descriptor[j], length);
+            memcpy(endpoints[endpoint].data_buffer, string_descriptor+j, (size_t)endpoints[endpoint].data_length);
+            // decide on the template, not data_buffer: a read shorter than 3 bytes copies no character
+            if (string_descriptor[j] > 2 && (string_descriptor[j+2] == '@' || string_descriptor[j+2] == '#')) {
+                if (string_descriptor[j+2] == '@') {
+                    // patch in the hostname
+                    p = params_get_name();
+                } else {
+                    // patch in the serial number
+                    p = usb_serial;
+                }
+                endpoints[endpoint].data_buffer[0] = (byte)(2 + strlen(p)*2);
+                endpoints[endpoint].data_length = MIN(endpoints[endpoint].data_buffer[0], length);
+                for (j = 2; j < endpoints[endpoint].data_length; j += 2) {
+                    endpoints[endpoint].data_buffer[j] = (byte)*p++;
+                    endpoints[endpoint].data_buffer[j+1] = '\0';
+                }
+            }
+        }
+    } else {
+        assert(0);
+    }
+}
+
+// handle a standard (not class or vendor) SETUP request on EP0
+static
+void
+handle_standard_request(int endpoint, const struct setup *setup, uint16 length)
+{
+    uint16 value;
+    int endpoint2;
+
+    value = TF_LITTLE(setup->value);
+    if (setup->request == REQUEST_GET_DESCRIPTOR) {
+        handle_get_descriptor(endpoint, value, length);
+        start_control_in(endpoint);
+        return;
+    } else if (setup->request == REQUEST_GET_STATUS) {
+        endpoints[endpoint].data_pid = TOKEN_IN;
+
+        endpoints[endpoint].data_length = 2;
+        endpoints[endpoint].data_buffer[0] = 0;
+        endpoints[endpoint].data_buffer[1] = 0;
+
+        start_control_in(endpoint);
+        return;
+    } else if (setup->request == REQUEST_CLEAR_FEATURE) {
+        assert(! length);
+        // if we're recovering from an error...
+        if (setup->requesttype == 0x02 && ! value) {
+            endpoint2 = TF_LITTLE(setup->index) & 0x0f;
+            assert(endpoint2);
+            // clear the data toggle
+            endpoints[endpoint2].toggle[0] = 0;
+            endpoints[endpoint2].toggle[1] = 0;
+        } else {
+            assert(0);
+        }
+    } else if (setup->request == REQUEST_SET_ADDRESS) {
+        next_address = (byte)value;
+    } else if (setup->request == REQUEST_SET_CONFIGURATION) {
+        assert(value == 1);
+        cdcacm_attached_count++;
+        cdcacm_attached = 1;
+    } else if (setup->request == REQUEST_GET_CONFIGURATION) {
+        endpoints[endpoint].data_pid = TOKEN_IN;
+
+        endpoints[endpoint].data_length = 1;
+        endpoints[endpoint].data_buffer[0] = 1;
+
+        start_control_in(endpoint);
+        return;
+    } else {
+        assert(0);
+    }
+
+    // prepare to transfer status (in the other direction)
+    usb_device_enqueue(0, 1, NULL, 0);
+}
+
+// an EP0 IN or OUT data stage packet completed: continue the data stage,
+// or end it and prepare the status stage
+static
+void
+handle_ep0_data(int endpoint, int tx, int pid, int bc)
+{
+    int rv;
+
+    (void)tx;  // only checked by assert()
+    if (pid == TOKEN_IN) {
+        assert(tx);
+        // we just sent data to the host
+        endpoints[endpoint].data_offset += bc;
+        assert(endpoints[endpoint].data_offset <= endpoints[endpoint].data_length);
+
+        // if there's more data to send...
+        if (endpoints[endpoint].data_offset != endpoints[endpoint].data_length) {
+            // send it
+            usb_device_enqueue(0, 1, endpoints[endpoint].data_buffer+endpoints[endpoint].data_offset, endpoints[endpoint].data_length-endpoints[endpoint].data_offset);
+        } else if (bc == endpoints[endpoint].packetsize && endpoints[endpoint].data_length < TF_LITTLE(setup_buffer.length)) {
+            // the data ended on a packet boundary but is shorter than
+            // the host asked for; end it with a zero length packet
+            usb_device_enqueue(0, 1, endpoints[endpoint].data_buffer+endpoints[endpoint].data_offset, 0);
+        } else {
+            // status uses data1
+            assert(endpoints[endpoint].toggle[0] == BD_FLAGS_DATA);
+
+            // prepare to transfer status (in the other direction)
+            usb_device_enqueue(0, 0, NULL, 0);
+        }
+    } else {
+        assert(! tx);
+        // we just received data from the host; the controller
+        // accepts a longer packet than it was armed for and
+        // truncates it, so take no more of it than was armed:
+        // a packet, and no more than the rest of wLength
+        endpoints[endpoint].data_offset += MIN(bc, MIN(endpoints[endpoint].packetsize, endpoints[endpoint].data_length-endpoints[endpoint].data_offset));
+        assert(endpoints[endpoint].data_offset <= endpoints[endpoint].data_length);
+
+        // if there's more data to receive...
+        if (endpoints[endpoint].data_offset != endpoints[endpoint].data_length) {
+            // receive it; data_buffer can't hold a longer data
+            // stage, so its packets all go to the start of it
+            if ((size_t)endpoints[endpoint].data_length <= sizeof(endpoints[endpoint].data_buffer)) {
+                usb_device_enqueue(0, 0, endpoints[endpoint].data_buffer+endpoints[endpoint].data_offset, endpoints[endpoint].data_length-endpoints[endpoint].data_offset);
+            } else {
+                usb_device_enqueue(0, 0, endpoints[endpoint].data_buffer, endpoints[endpoint].data_length-endpoints[endpoint].data_offset);
+            }
+        } else {
+            // put it to our caller, unless it was dropped!
+            if ((size_t)endpoints[endpoint].data_length <= sizeof(endpoints[endpoint].data_buffer)) {
+                assert(control_transfer_cbfn);
+                rv = control_transfer_cbfn(&setup_buffer, endpoints[endpoint].data_buffer, endpoints[endpoint].data_length);
+                assert(rv != -1);
+                (void)rv;  // only checked by assert()
+            }
+
+            // status uses data1
+            assert(endpoints[endpoint].toggle[1] == BD_FLAGS_DATA);
+
+            // prepare to transfer status (in the other direction)
+            usb_device_enqueue(0, 1, NULL, 0);
+        }
+    }
+}
+
 // *** isr ***
 
 // called by usb on device attach
@@ -255,9 +451,7 @@ usb_isr(void)
         int flags;
         byte *data;
         int endpoint;
-        int endpoint2;
         uint16 length;
-        uint16 value;
         volatile struct bdt *bdt;
         struct setup *setup;
 
@@ -307,105 +501,7 @@ usb_isr(void)
 
             // is this a standard command...
             if (! (setup->requesttype & 0x60)) {
-                value = TF_LITTLE(setup->value);
-                if (setup->request == REQUEST_GET_DESCRIPTOR) {
-                    endpoints[endpoint].data_pid = TOKEN_IN;
-
-                    if ((value >> 8) == DEVICE_DESCRIPTOR) {
-                        // #1
-                        assert(device_descriptor_length && (size_t)device_descriptor_length <= sizeof(endpoints[endpoint].data_buffer));
-                        endpoints[endpoint].data_length = MIN(device_descriptor_length, length);
-                        memcpy(endpoints[endpoint].data_buffer, device_descriptor, (size_t)endpoints[endpoint].data_length);
-                    } else if ((value >> 8) == CONFIGURATION_DESCRIPTOR) {
-                        // #2
-                        assert(configuration_descriptor_length && (size_t)configuration_descriptor_length <= sizeof(endpoints[endpoint].data_buffer));
-                        endpoints[endpoint].data_length = MIN(configuration_descriptor_length, length);
-                        memcpy(endpoints[endpoint].data_buffer, configuration_descriptor, (size_t)endpoints[endpoint].data_length);
-                    } else if ((value >> 8) == STRING_DESCRIPTOR) {
-                        // #4
-                        int j;
-                        const char *p;
-
-                        // find the string descriptor
-                        j = usb_string_descriptor_offset(string_descriptor, string_descriptor_length, value & 0xff);
-                        if (j == -1) {
-                            endpoints[endpoint].data_length = 0;  // what to return here?
-                        } else {
-                            assert(string_descriptor[j]);
-                            endpoints[endpoint].data_length = MIN(string_descriptor[j], length);
-                            memcpy(endpoints[endpoint].data_buffer, string_descriptor+j, (size_t)endpoints[endpoint].data_length);
-                            // decide on the template, not data_buffer: a read shorter than 3 bytes copies no character
-                            if (string_descriptor[j] > 2 && (string_descriptor[j+2] == '@' || string_descriptor[j+2] == '#')) {
-                                if (string_descriptor[j+2] == '@') {
-                                    // patch in the hostname
-                                    p = params_get_name();
-                                } else {
-                                    // patch in the serial number
-                                    p = usb_serial;
-                                }
-                                endpoints[endpoint].data_buffer[0] = (byte)(2 + strlen(p)*2);
-                                endpoints[endpoint].data_length = MIN(endpoints[endpoint].data_buffer[0], length);
-                                for (j = 2; j < endpoints[endpoint].data_length; j += 2) {
-                                    endpoints[endpoint].data_buffer[j] = (byte)*p++;
-                                    endpoints[endpoint].data_buffer[j+1] = '\0';
-                                }
-                            }
-                        }
-                    } else {
-                        assert(0);
-                    }
-
-                    // data phase starts with data1
-                    assert(endpoints[endpoint].toggle[1] == BD_FLAGS_DATA);
-                    usb_device_enqueue(0, 1, endpoints[endpoint].data_buffer, MIN(endpoints[endpoint].data_length, endpoints[endpoint].packetsize));
-                } else {
-                    if (setup->request == REQUEST_GET_STATUS) {
-                        endpoints[endpoint].data_pid = TOKEN_IN;
-
-                        endpoints[endpoint].data_length = 2;
-                        endpoints[endpoint].data_buffer[0] = 0;
-                        endpoints[endpoint].data_buffer[1] = 0;
-
-                        // data phase starts with data1
-                        assert(endpoints[endpoint].toggle[1] == BD_FLAGS_DATA);
-                        usb_device_enqueue(0, 1, endpoints[endpoint].data_buffer, MIN(endpoints[endpoint].data_length, endpoints[endpoint].packetsize));
-                        goto XXX_SKIP2_XXX;
-                    } else if (setup->request == REQUEST_CLEAR_FEATURE) {
-                        assert(! length);
-                        // if we're recovering from an error...
-                        if (setup->requesttype == 0x02 && ! value) {
-                            endpoint2 = TF_LITTLE(setup->index) & 0x0f;
-                            assert(endpoint2);
-                            // clear the data toggle
-                            endpoints[endpoint2].toggle[0] = 0;
-                            endpoints[endpoint2].toggle[1] = 0;
-                        } else {
-                            assert(0);
-                        }
-                    } else if (setup->request == REQUEST_SET_ADDRESS) {
-                        next_address = (byte)value;
-                    } else if (setup->request == REQUEST_SET_CONFIGURATION) {
-                        assert(value == 1);
-                        cdcacm_attached_count++;
-                        cdcacm_attached = 1;
-                    } else if (setup->request == REQUEST_GET_CONFIGURATION) {
-                        endpoints[endpoint].data_pid = TOKEN_IN;
-
-                        endpoints[endpoint].data_length = 1;
-                        endpoints[endpoint].data_buffer[0] = 1;
-
-                        // data phase starts with data1
-                        assert(endpoints[endpoint].toggle[1] == BD_FLAGS_DATA);
-                        usb_device_enqueue(0, 1, endpoints[endpoint].data_buffer, MIN(endpoints[endpoint].data_length, endpoints[endpoint].packetsize));
-                        goto XXX_SKIP2_XXX;
-                    } else {
-                        assert(0);
-                    }
-
-                    // prepare to transfer status (in the other direction)
-                    usb_device_enqueue(0, 1, NULL, 0);
-XXX_SKIP2_XXX:;
-                }
+                handle_standard_request(endpoint, setup, length);
             // otherwise, this is a class or vendor command
             } else {
                 if (setup->requesttype & 0x80/*in*/) {
@@ -457,61 +553,7 @@ XXX_SKIP2_XXX:;
             // received is not: it went into the SETUP descriptor)...
             if (pid == endpoints[endpoint].data_pid && (pid == TOKEN_IN || endpoints[endpoint].data_offset != endpoints[endpoint].data_length)) {
                 assert((char *)data >= (char *)endpoints[endpoint].data_buffer && (char *)data < (char *)endpoints[endpoint].data_buffer+sizeof(endpoints[endpoint].data_buffer));
-                if (pid == TOKEN_IN) {
-                    assert(tx);
-                    // we just sent data to the host
-                    endpoints[endpoint].data_offset += bc;
-                    assert(endpoints[endpoint].data_offset <= endpoints[endpoint].data_length);
-
-                    // if there's more data to send...
-                    if (endpoints[endpoint].data_offset != endpoints[endpoint].data_length) {
-                        // send it
-                        usb_device_enqueue(0, 1, endpoints[endpoint].data_buffer+endpoints[endpoint].data_offset, endpoints[endpoint].data_length-endpoints[endpoint].data_offset);
-                    } else if (bc == endpoints[endpoint].packetsize && endpoints[endpoint].data_length < TF_LITTLE(setup_buffer.length)) {
-                        // the data ended on a packet boundary but is shorter than
-                        // the host asked for; end it with a zero length packet
-                        usb_device_enqueue(0, 1, endpoints[endpoint].data_buffer+endpoints[endpoint].data_offset, 0);
-                    } else {
-                        // status uses data1
-                        assert(endpoints[endpoint].toggle[0] == BD_FLAGS_DATA);
-
-                        // prepare to transfer status (in the other direction)
-                        usb_device_enqueue(0, 0, NULL, 0);
-                    }
-                } else {
-                    assert(! tx);
-                    // we just received data from the host; the controller
-                    // accepts a longer packet than it was armed for and
-                    // truncates it, so take no more of it than was armed:
-                    // a packet, and no more than the rest of wLength
-                    endpoints[endpoint].data_offset += MIN(bc, MIN(endpoints[endpoint].packetsize, endpoints[endpoint].data_length-endpoints[endpoint].data_offset));
-                    assert(endpoints[endpoint].data_offset <= endpoints[endpoint].data_length);
-
-                    // if there's more data to receive...
-                    if (endpoints[endpoint].data_offset != endpoints[endpoint].data_length) {
-                        // receive it; data_buffer can't hold a longer data
-                        // stage, so its packets all go to the start of it
-                        if ((size_t)endpoints[endpoint].data_length <= sizeof(endpoints[endpoint].data_buffer)) {
-                            usb_device_enqueue(0, 0, endpoints[endpoint].data_buffer+endpoints[endpoint].data_offset, endpoints[endpoint].data_length-endpoints[endpoint].data_offset);
-                        } else {
-                            usb_device_enqueue(0, 0, endpoints[endpoint].data_buffer, endpoints[endpoint].data_length-endpoints[endpoint].data_offset);
-                        }
-                    } else {
-                        // put it to our caller, unless it was dropped!
-                        if ((size_t)endpoints[endpoint].data_length <= sizeof(endpoints[endpoint].data_buffer)) {
-                            assert(control_transfer_cbfn);
-                            rv = control_transfer_cbfn(&setup_buffer, endpoints[endpoint].data_buffer, endpoints[endpoint].data_length);
-                            assert(rv != -1);
-                            (void)rv;  // only checked by assert()
-                        }
-
-                        // status uses data1
-                        assert(endpoints[endpoint].toggle[1] == BD_FLAGS_DATA);
-
-                        // prepare to transfer status (in the other direction)
-                        usb_device_enqueue(0, 1, NULL, 0);
-                    }
-                }
+                handle_ep0_data(endpoint, tx, pid, bc);
             // otherwise; we just transferred status, or the host sent an OUT
             // where we wait for a SETUP, which is dropped
             } else {
@@ -523,12 +565,7 @@ XXX_SKIP2_XXX:;
                     next_address = 0;
                 }
 
-                // setup always uses data0; following transactions start with data1
-                endpoints[endpoint].toggle[0] = 0;
-                endpoints[endpoint].toggle[1] = BD_FLAGS_DATA;
-
-                // prepare to receive setup token
-                usb_device_enqueue(0, 0, (byte *)&setup_buffer, sizeof(setup_buffer));
+                arm_setup_token();
             }
         } else if (endpoint != int_ep) {
             assert(pid == TOKEN_IN || pid == TOKEN_OUT);
@@ -557,12 +594,7 @@ XXX_SKIP2_XXX:;
         assert(reset_cbfn);
         reset_cbfn();
 
-        // setup always uses data0; following transactions start with data1
-        endpoints[0].toggle[0] = 0;
-        endpoints[0].toggle[1] = BD_FLAGS_DATA;
-
-        // prepare to receive setup token
-        usb_device_enqueue(0, 0, (byte *)&setup_buffer, sizeof(setup_buffer));
+        arm_setup_token();
 
         led_unknown_progress();
 
