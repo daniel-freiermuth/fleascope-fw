@@ -30,6 +30,11 @@ All notable changes to the firmware are documented here.
   whole, data toggles, SET_ADDRESS taking effect after its status stage, SET_CONFIGURATION and
   bus reset. `src/platform/usb.c` is compiled into the test with the USB controller and its
   buffer descriptors simulated; the test is linked without PIE.
+- `usb_isr()` in `src/platform/usb.c` is split into static helpers: `handle_standard_request()`
+  (returns early instead of the `XXX_SKIP2_XXX` goto), `handle_get_descriptor()`,
+  `handle_ep0_data()` for EP0 data stage packets, `start_control_in()` for the three copies of
+  the data1 IN enqueue and `arm_setup_token()` for the two copies of the SETUP re-arm. The
+  register writes and their order are unchanged.
 
 ### Fixed
 - **Numeric arguments must end at a space or the end of the line.** A number stopped at its
