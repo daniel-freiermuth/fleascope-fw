@@ -37,9 +37,6 @@ enum param {
 int32_t
 params_get(int param);
 
-void
-params_set(int param, int32_t value);
-
 // the hostname, or "Flea-Scope" if none is set
 const char *
 params_get_name(void);

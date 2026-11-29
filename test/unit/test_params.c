@@ -79,30 +79,23 @@ tearDown(void)
 static void
 test_updates_alternate_pages_and_keep_other_words(void)
 {
+    // words written by an earlier firmware into the erased-generation page,
+    // which is current while both generations are equal
+    page_b[PARAMS_OFFSET(PARAM_ANALOG)/4] = 3300;
+    page_b[PARAMS_OFFSET(PARAM_SERVO)/4] = 50;
+
     params_set_name("scope-1");
-    params_set(PARAM_ANALOG, 3300);
-    params_set(PARAM_SERVO, 50);
+    params_set_name("scope-2");
+    params_set_name("scope-3");
 
     TEST_ASSERT_EQUAL_INT32(3300, params_get(PARAM_ANALOG));
     TEST_ASSERT_EQUAL_INT32(50, params_get(PARAM_SERVO));
     TEST_ASSERT_EQUAL_INT32(-1, params_get(PARAM_BAUD));
-    TEST_ASSERT_EQUAL_STRING("scope-1", params_get_name());
+    TEST_ASSERT_EQUAL_STRING("scope-3", params_get_name());
 
     // three writes: generations 0..2, the last one in page A
     TEST_ASSERT_EQUAL_HEX32(2, generation(page_a));
     TEST_ASSERT_EQUAL_HEX32(1, generation(page_b));
-}
-
-static void
-test_unchanged_value_is_not_rewritten(void)
-{
-    params_set(PARAM_ANALOG, 3300);
-    erases = writes = 0;
-
-    params_set(PARAM_ANALOG, 3300);
-    params_set(PARAM_SERVO, -1);
-
-    TEST_ASSERT_EQUAL_INT(0, erases + writes);
 }
 
 // StickOS's on-flash layout as byte offsets in a page (stickos/vars.h:
@@ -147,7 +140,8 @@ test_reads_stickos_pages(void)
 static void
 test_writes_stickos_layout(void)
 {
-    params_set(PARAM_ANALOG, 3300);
+    put_word(page_b, STICKOS_ANALOG, 3300);
+    params_set_name("unit-1");
     params_set_name("unit-2");
 
     // two updates: generation 1, in page B
@@ -161,7 +155,6 @@ test_writes_stickos_layout(void)
 static void
 test_after_upgrade_staged_data_is_ignored(void)
 {
-    params_set(PARAM_ANALOG, 3300);
     params_set_name("unit-2");
 
     simulate_upgrade();
@@ -170,9 +163,9 @@ test_after_upgrade_staged_data_is_ignored(void)
     TEST_ASSERT_EQUAL_INT32(-1, params_get(PARAM_ANALOG));
     TEST_ASSERT_EQUAL_STRING("Flea-Scope", params_get_name());
 
-    params_set(PARAM_ANALOG, 3000);
+    params_set_name("unit-3");
 
-    TEST_ASSERT_EQUAL_INT32(3000, params_get(PARAM_ANALOG));
+    TEST_ASSERT_EQUAL_STRING("unit-3", params_get_name());
     TEST_ASSERT_EQUAL_INT32(-1, params_get(PARAM_LAST-15));
     TEST_ASSERT_EQUAL_HEX32(0xffffffff, page_a[0xfc0/4]);
 }
@@ -197,7 +190,6 @@ main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_updates_alternate_pages_and_keep_other_words);
-    RUN_TEST(test_unchanged_value_is_not_rewritten);
     RUN_TEST(test_reads_stickos_pages);
     RUN_TEST(test_writes_stickos_layout);
     RUN_TEST(test_after_upgrade_staged_data_is_ignored);
