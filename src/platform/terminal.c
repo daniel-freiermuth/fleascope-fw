@@ -10,7 +10,7 @@ static char command[BASIC_INPUT_LINE_SIZE];
 
 // this buffer holds the extra command characters provided by the inbound
 // transport beyond the end of the current comamnd.
-static char extra[64];
+static char extra[CDCACM_PACKET_SIZE];
 
 static byte hist_in;
 static byte hist_out;
@@ -424,6 +424,7 @@ terminal_receive(byte *buffer, int length)
                 // save extra for later; buffer is extra itself when
                 // terminal_command_ack() parses it, so the copy may overlap
                 assert(length >= j+1);
+                assert((size_t)(length-(j+1)) < sizeof(extra));
                 memmove(extra, buffer+j+1, (size_t)(length-(j+1)));
                 extra[length-(j+1)] = '\0';
 
