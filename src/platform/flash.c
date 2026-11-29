@@ -39,7 +39,8 @@
 
 // Statement macros for flash_upgrade_ram(), which runs from RAM while program
 // flash is erased and so must not call flash-resident code such as
-// flash_erase_pages(). They use its static addr, npages and (SODEBUG) i.
+// flash_erase_pages(). They use its static addr, data, nwords, npages and
+// (SODEBUG) i.
 #define FLASH_ERASE_PAGES_RAM(start, n) \
     do { \
         addr = (uint32 *)(start); \
@@ -66,6 +67,66 @@
 #else
 #define FLASH_ERASE_VERIFY_PAGES_RAM(start, n)  FLASH_ERASE_PAGES_RAM(start, n)
 #endif
+
+// in SODEBUG builds check the n words at dst read back as the n words at src
+#if SODEBUG
+#define VERIFY_WORDS_RAM(dst, src, n) \
+    do { \
+        addr = (uint32 *)(dst); \
+        data = (uint32 *)(src); \
+        nwords = (n); \
+        for (i = 0; i < nwords; i++) { \
+            assert_ram(addr[i] == data[i]); \
+        } \
+    } while (0)
+#else
+#define VERIFY_WORDS_RAM(dst, src, n)  do { } while (0)
+#endif
+
+// program n words from src to dst one word at a time, then verify them
+#define FLASH_WRITE_VERIFY_WORDS_RAM(dst, src, n) \
+    do { \
+        addr = (uint32 *)(dst); \
+        data = (uint32 *)(src); \
+        nwords = (n); \
+        while (nwords) { \
+            NVMADDR = KVA_TO_PA((unsigned int)addr); \
+            NVMDATA = *data; \
+            FLASH_OPERATION(NVMOP_WORD_PGM); \
+            nwords--; \
+            addr++; \
+            data++; \
+        } \
+        VERIFY_WORDS_RAM(dst, src, n); \
+    } while (0)
+
+// program n words from src to dst a quad word at a time, then verify them.
+// Note: Use only Quad Word program operation (NVMOP<3:0> = 0010) when
+// programming data into the sequence and configuration spaces.
+#define FLASH_WRITE_VERIFY_QWORDS_RAM(dst, src, n) \
+    do { \
+        addr = (uint32 *)(dst); \
+        data = (uint32 *)(src); \
+        nwords = (n); \
+        while (nwords) { \
+            assert_ram((nwords & 3) == 0); \
+            NVMADDR = KVA_TO_PA((unsigned int)addr); \
+            NVMDATA0 = *data++; \
+            addr++; \
+            nwords--; \
+            NVMDATA1 = *data++; \
+            addr++; \
+            nwords--; \
+            NVMDATA2 = *data++; \
+            addr++; \
+            nwords--; \
+            NVMDATA3 = *data++; \
+            addr++; \
+            nwords--; \
+            FLASH_OPERATION(NVMOP_QWORD_PGM); \
+        } \
+        VERIFY_WORDS_RAM(dst, src, n); \
+    } while (0)
 
 static
 void
@@ -208,25 +269,8 @@ flash_upgrade_ram(void)
 
     // and re-flash the program flash from the staging area
     // flash_write_words()
-    addr = (uint32 *)FLASH_START;
-    data = (uint32 *)(FLASH_START+FLASH_BYTES/2);
-    nwords = (FLASH_BYTES/2 - FLASH2_BYTES)/sizeof(uint32);
-    while (nwords) {
-        NVMADDR = KVA_TO_PA((unsigned int)addr);
-        NVMDATA = *data;
-        FLASH_OPERATION(NVMOP_WORD_PGM);
-        nwords--;
-        addr++;
-        data++;
-    }
-#if SODEBUG
-    addr = (uint32 *)FLASH_START;
-    data = (uint32 *)(FLASH_START+FLASH_BYTES/2);
-    nwords = (FLASH_BYTES/2 - FLASH2_BYTES)/sizeof(uint32);
-    for (i = 0; i < nwords; i++) {
-        assert_ram(addr[i] == data[i]);
-    }
-#endif
+    FLASH_WRITE_VERIFY_WORDS_RAM(FLASH_START, FLASH_START+FLASH_BYTES/2,
+                                 (FLASH_BYTES/2 - FLASH2_BYTES)/sizeof(uint32));
 
     // erase the boot flash (no erased-check: it is disabled for boot flash)
     // flash_erase_pages()
@@ -234,35 +278,8 @@ flash_upgrade_ram(void)
 
     // and re-flash the boot flash from the staging area
     // flash_write_words()
-    addr = (uint32 *)FLASH2_START;
-    data = (uint32 *)(FLASH_START+FLASH_BYTES-FLASH2_BYTES);
-    nwords = FLASH2_BYTES/sizeof(uint32);
-    while (nwords) {
-        assert_ram((nwords & 3) == 0);
-        // Note: Use only Quad Word program operation (NVMOP<3:0> = 0010) when programming data into the sequence and configuration spaces.
-        NVMADDR = KVA_TO_PA((unsigned int)addr);
-        NVMDATA0 = *data++;
-        addr++;
-        nwords--;
-        NVMDATA1 = *data++;
-        addr++;
-        nwords--;
-        NVMDATA2 = *data++;
-        addr++;
-        nwords--;
-        NVMDATA3 = *data++;
-        addr++;
-        nwords--;
-        FLASH_OPERATION(NVMOP_QWORD_PGM);
-    }
-#if SODEBUG
-    addr = (uint32 *)FLASH2_START;
-    data = (uint32 *)(FLASH_START+FLASH_BYTES-FLASH2_BYTES);
-    nwords = FLASH2_BYTES/sizeof(uint32);
-    for (i = 0; i < nwords; i++) {
-        assert_ram(addr[i] == data[i]);
-    }
-#endif
+    FLASH_WRITE_VERIFY_QWORDS_RAM(FLASH2_START, FLASH_START+FLASH_BYTES-FLASH2_BYTES,
+                                  FLASH2_BYTES/sizeof(uint32));
 
     // erase the staging area
     // flash_erase_pages(FLASH_BYTES/2, FLASH_BYTES/2/FLASH_PAGE_SIZE)
