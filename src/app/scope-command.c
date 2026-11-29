@@ -211,21 +211,16 @@ wait_for_digital_trigger(TriggerEdge edge, int number2, int number3)
         }
         break;
     case RISE_AKA_START:
+    case FALL_AKA_STOP: {
+        bool want = (edge == RISE_AKA_START);
         value_found_now = (PORTB & (uint32)number3x) == (uint32)number2x;
         value_found_previously = value_found_now;
-        while ((!value_found_now || value_found_previously == value_found_now) && run_stop) {
+        while ((value_found_now != want || value_found_previously == value_found_now) && run_stop) {
             value_found_previously = value_found_now;
             value_found_now = (PORTB & (uint32)number3x) == (uint32)number2x;
         }
         break;
-    case FALL_AKA_STOP:
-        value_found_now = (PORTB & (uint32)number3x) == (uint32)number2x;
-        value_found_previously = value_found_now;
-        while ((value_found_now || value_found_previously == value_found_now) && run_stop) {
-            value_found_previously = value_found_now;
-            value_found_now = (PORTB & (uint32)number3x) == (uint32)number2x;
-        }
-        break;
+    }
     default:
         assert(0);
     }
