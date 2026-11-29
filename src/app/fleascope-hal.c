@@ -459,6 +459,16 @@ void set_waiting_pin(bool waiting)
     pin_set(PIN_E3, pin_type_digital_output, waiting);
 }
 
+// Arm run_stop, then ack the capture's command line and discard host input
+// until terminal_command_discard(false). run_stop is set before the ack, so
+// a Ctrl-C arriving once the host sees the ack is not overwritten.
+void capture_begin(void)
+{
+    run_stop = 1;
+    main_command = NULL;
+    terminal_command_ack_discard();
+}
+
 // Turn OC1..OC4 (adc triggers) off, route OC1-OC6 back to their output
 // pins and drop the capturing/waiting indicator pins.
 void capture_oc_release(void)

@@ -135,9 +135,7 @@ digital_stream(int channel_mask, int us_per_sample, int n_samples_per_packet)
         return;
     }
 
-    run_stop = 1;
-    main_command = NULL;
-    terminal_command_ack_discard();
+    capture_begin();
 
     set_capturing_pin(true);
 
