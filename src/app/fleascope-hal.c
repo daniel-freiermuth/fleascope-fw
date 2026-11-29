@@ -1,5 +1,6 @@
 #include "main.h"
 #include "fleascope-calc.h"
+#include "scope-trigger.h"
 
 static short dmabuffer[INTERLEAVE][2][DMA_HALF_SAMPLES];  // filled by adc dma hardware
 
@@ -16,6 +17,16 @@ CASSERT(sizeof(bitsbuffer) == sizeof(adcbuffer));
 static volatile uint current;  // current location where dma isr is filling adcbuffer
 
 static volatile uint currento;  // current % LENGTHOF(adcbuffer) maintained for performance
+
+// while set, the isr keeps current from wrapping; positions held meanwhile need scope_same_epoch()
+static volatile bool current_rebasable;
+
+// rebasing by a multiple of LENGTHOF(adcbuffer) keeps currento and every ring index valid; going
+// from 2*CURRENT_REBASE down to CURRENT_REBASE keeps current far above any pretrigger history and
+// below INT_MAX, so sample positions fit an int
+CASSERT(CURRENT_REBASE == LENGTHOF(adcbuffer)*65536);
+CASSERT(ADC_CHUNK_SAMPLES == INTERLEAVE*LENGTHOF(dmabuffer[0][0]));
+CASSERT(SCOPE_MAX_PRETRIGGER < LENGTHOF(adcbuffer));
 
 
 // accumulate dmabuffer into adcbuffer
@@ -72,6 +83,9 @@ scope_isr(void)
         if (currento == LENGTHOF(adcbuffer)) {
             currento = 0;
         }
+        if (current_rebasable && current >= 2U*CURRENT_REBASE) {
+            current -= CURRENT_REBASE;
+        }
     }
 
     IFS3bits.AD1FCBTIF = 0; // Clear the ADC DMA Interrupt
@@ -86,6 +100,27 @@ void reset_buffers(void)
 uint get_current(void)
 {
     return current;
+}
+
+void set_current_rebasable(bool rebasable)
+{
+    current_rebasable = rebasable;
+}
+
+// number of samples taken so far (at Timer3 period granularity), including those not yet copied
+// to adcbuffer; valid while current_rebasable keeps current below INT_MAX
+int get_sample_position(void)
+{
+    uint c;
+    int periods;
+
+    // read a consistent pair; scope_isr may advance current in between
+    do {
+        c = current;
+        periods = (int)(DCH4DPTR/sizeof(bitsbuffer[4][0]));
+    } while (c != current);
+
+    return scope_samples_taken((int)c, periods, (int)LENGTHOF(adcbuffer));
 }
 
 short(* get_bits_buffer(void))[BITS_BUFFER_SAMPLES]
@@ -106,6 +141,76 @@ int get_bitbuffer_length(void)
 int get_adcbuffer_length(void)
 {
     return LENGTHOF(adcbuffer);
+}
+
+// trigger timestamps: TMR5 when the first trigger event since arming happened, copied by dma
+// channels 6 (change notice B) and 7 (comparator 1); see scope-trigger.h
+static volatile unsigned short stamps[2];
+
+// dma channel n copies TMR5 into stamps[i] once, when irq's flag is set
+#define STAMP_DMA(n, irq, i) \
+    do { \
+        DCH##n##SSA = (uint32)KVA_TO_PA(&TMR5); \
+        DCH##n##SSIZ = 2; \
+        DCH##n##DSA = (uint32)KVA_TO_PA(&stamps[i]); \
+        DCH##n##DSIZ = 2; \
+        DCH##n##CSIZ = 2; \
+        DCH##n##ECONbits.CHSIRQ = (irq); \
+        DCH##n##ECONbits.SIRQEN = 1; \
+        DCH##n##CONbits.CHPRI = 3;  /* as the sampling channels, so it is not held off */ \
+        DCH##n##CONbits.CHAEN = 0;  /* one transfer per arming */ \
+    } while (0)
+
+// Run the timestamp timer: Timer 5 free-running at SYSCLK/STAMP_PRESCALE.
+void stamp_timer_start(void)
+{
+    T5CON = 0;
+    TMR5 = 0;
+    PR5 = 0xffff;
+    T5CON = (uint32)timer_b_tckps(STAMP_PRESCALE) << _T5CON_TCKPS_POSITION;
+    T5CONSET = _T5CON_ON_MASK;
+}
+
+int stamp_timer(void)
+{
+    return (int)TMR5;
+}
+
+// Stamp the next change notice B event: the flag must be clear when the
+// channel is enabled, as the dma starts on the flag being set.
+void stamp_arm_digital(void)
+{
+    DCH6CONbits.CHEN = 0;
+    DCH6INTCLR = 0xff;
+    IFS1CLR = _IFS1_CNBIF_MASK;
+    DCH6CONbits.CHEN = 1;
+}
+
+// Stamp the next comparator 1 event.
+void stamp_arm_analog(void)
+{
+    DCH7CONbits.CHEN = 0;
+    DCH7INTCLR = 0xff;
+    IFS1CLR = _IFS1_CMP1IF_MASK;
+    DCH7CONbits.CHEN = 1;
+}
+
+// the timer value at the event since arming, or -1
+int stamp_get_digital(void)
+{
+    return DCH6INTbits.CHBCIF ? stamps[0] : -1;
+}
+
+int stamp_get_analog(void)
+{
+    return DCH7INTbits.CHBCIF ? stamps[1] : -1;
+}
+
+void stamp_stop(void)
+{
+    DCH6CONbits.CHEN = 0;
+    DCH7CONbits.CHEN = 0;
+    T5CONCLR = _T5CON_ON_MASK;
 }
 
 // test-pattern outputs A0..A8 and the waiting/capturing indicators E2/E3
@@ -138,7 +243,7 @@ configure_pmd_once(void)
         PMD1 = 0x00000310;  // EEMD CTMUMD DAC1
         PMD2 = 0x0013001a;  // OPA5MD OPA2MD OPA1MD, CMP5MD C4MPMD CMP2MD
         PMD3 = 0xfbc0ffff;  // all OC/IC except OC11MD OC6MD OC5MD OC4MD OC3MD OC2MD OC1MD
-        PMD4 = 0x0fff01f8;  // all PWM/T except T3 T2 T1
+        PMD4 = 0x0fff01e8;  // all PWM/T except T5 (trigger timestamps) T3 T2 T1
         PMD5 = 0xf20f3f3f;  // all CAN/USB/I2C/SPI/U except USB1
         PMD6 = 0x0f0d0300;  // all QE/PMP/REFO except REFO3 REFO4
 
@@ -267,6 +372,9 @@ scope_initialize(void)
     BITS_DMA_PORTB(2, 17);  // OC3 is event
     BITS_DMA_PORTB(3, 22);  // OC4 is event
     BITS_DMA_PORTB(4, 14);  // TMR3 is event
+
+    STAMP_DMA(6, _CHANGE_NOTICE_B_VECTOR, 0);  // irq numbers equal vector numbers
+    STAMP_DMA(7, _COMPARATOR_1_VECTOR, 1);
 }
 
 // scraped from flea-scope measuring fg-100!

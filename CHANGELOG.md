@@ -6,7 +6,17 @@ All notable changes to the firmware are documented here.
 
 ## [Unreleased]
 
+### Added
+- **Pretrigger capture** for `scope`: the delay may be negative, down to −6400 samples, to
+  report samples from before the trigger, e.g. `scope 10 +512 0 -1000`.
+
 ### Changed
+- **`scope` samples continuously while waiting for the trigger**; before, sampling started at
+  the trigger. Trigger events are latched in hardware (comparator `CEVT`, PORTB change
+  notification on only the pins that can change the digital condition next) and timestamped
+  by DMA from Timer 5 (DMA channels 6 and 7), so none is missed or placed late while the ADC
+  copy interrupt runs; the trigger is the first matching recorded sample around the
+  timestamp, exact to the sample.
 - **`scope ~` (auto) times out after 200 ms** of core-timer time, instead of after 1,000,000
   polls of the trigger condition.
 - **`wave` refuses out-of-range frequencies with `bad frequency`** and leaves the running

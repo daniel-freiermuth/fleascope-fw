@@ -1,8 +1,11 @@
 #include "main.h"
 #include "fleascope-calc.h"
+#include "scope-trigger.h"
 
 
-// XXX -- is there any way to use dma counts to get accurate trigger position mid-capture???
+// we sample continuously while waiting for the trigger, so the reported window can start before
+// the trigger (negative delay); trigger events are timestamped by dma and located in the recorded
+// data (scope-trigger.h)
 
 // hardware configuration: ra0, ra1, rb0, rb1, ra11 interleaved analog input
 
@@ -10,11 +13,16 @@
 
 #define SAMPLES  (2000*MSPS/20)  // approximate width of display canvas
 #define EXTRA  200  // extra samples in case web page wants to fine-scale
-#define CAPTURE_SAMPLES  (SAMPLES+EXTRA)  // samples captured after wait_samples and sent to host
+#define CAPTURE_SAMPLES  (SAMPLES+EXTRA)  // samples captured after the window start and sent to host
 #define AUTO_TIMEOUT_MS  200  // auto triggers capture anyway after this long without a trigger
 
+// how far back the recorded data are searched when an event has no timestamp (a crossing at
+// arming, a digital change seen only live): scope_isr preempts the trigger poll loop for less than
+// one adc chunk (it must copy a chunk faster than the next one arrives)
+#define TRIGGER_SEARCH  (2*ADC_CHUNK_SAMPLES)
+
 // command line:
-// <sampleinterval> [+-=](<voltage>|0x<bits>) [<slew>|0x<mask>] [<delaysamples>]
+// <sampleinterval> [+-=](<voltage>|0x<bits>) [<slew>|0x<mask>] [[-]<delaysamples>]
 //          -10    -> 18  Msps -> 3.6  MHz timer with 5x interleave and 10x magnification
 //          -5     -> 18  Msps -> 3.6  MHz timer with 5x interleave and 5x magnification
 //          -2     -> 18  Msps -> 3.6  MHz timer with 5x interleave and 2x magnification
@@ -29,6 +37,8 @@
 //           20000 -> 0.9 ksps -> 0.18 kHz timer with 5x interleave
 
 static volatile int g;
+
+static int capture_period_ticks;  // Timer3 period in SYSCLK ticks, for converting trigger timestamps
 
 static int setup_capture_timer_scope(int number1) {
     int t;
@@ -51,6 +61,7 @@ static int setup_capture_timer_scope(int number1) {
     TMR3 = 0;
     PR3 = (uint32)(t-1);
     T3CON = timer_b_tckps(ps) << _T3CON_TCKPS_POSITION;  // 1:ps prescale
+    capture_period_ticks = t*ps;
 
     // configure adc trigger output compares
 
@@ -150,108 +161,191 @@ auto_expired(void)
     return _CP0_GET_COUNT() - auto_start > bus_frequency/2/1000*AUTO_TIMEOUT_MS;
 }
 
-static void
-wait_for_analog_trigger(TriggerEdge edge)
+typedef enum {
+    ANALOG_NONE,  // auto timed out, or stopped
+    ANALOG_HELD,  // the level held when armed
+    ANALOG_CROSSED,  // the comparator latched a crossing
+} AnalogWait;
+
+// Wait for an analog trigger.  The comparator latches the first crossing after arming in CEVT
+// (rising, or falling for FALL_AKA_STOP; see enable_analog_trigger()), and the same event stamps
+// the sample position (stamp_arm_analog()), so neither is lost or late while scope_isr preempts
+// us.  *armed is the last sample recorded before arming.
+static AnalogWait
+wait_for_analog_trigger(TriggerEdge edge, int lowest, int *armed)
 {
-    random_trigger_delay();
+    do {
+        *armed = get_sample_position()-1;
+    } while (run_stop && *armed < lowest);
 
-    auto_arm();
-
-    // wait for trigger
     // start looking for trigger now
     CM1CONbits.COUT = 0;
     CM1CONbits.CEVT = 0;
-
-    switch (edge) {
-        case AUTO:
-            while (!CM1CONbits.COUT && ! auto_expired() && run_stop) {
-            }
-            break;
-        case LEVEL_AKA_MATCHING:
-            while (!CM1CONbits.COUT && run_stop) {
-            }
-            break;
-        case FALL_AKA_STOP:
-        case RISE_AKA_START:
-            // edge polarity is configured in enable_analog_trigger()
-            while (!CM1CONbits.CEVT && run_stop) {
-            }
-            break;
-        default:
-            assert(0);
-    }
-}
-
-static void
-wait_for_digital_trigger(TriggerEdge edge, int number2, int number3)
-{
-    random_trigger_delay();
-
+    stamp_arm_analog();
     auto_arm();
 
-    // wait for trigger
-    int number2x;
-    int number3x;
-    bool value_found_now;
-    bool value_found_previously = -1;
-
-    number2x = vtopbits(number2);
-    number3x = vtopbits(number3);
-
-    switch (edge) {
-    case AUTO:
-        while ((PORTB & (uint32)number3x) != (uint32)number2x && ! auto_expired() && run_stop) {
-        }
-        break;
-    case LEVEL_AKA_MATCHING:
-        while ((PORTB & (uint32)number3x) != (uint32)number2x && run_stop) {
-        }
-        break;
-    case RISE_AKA_START:
-    case FALL_AKA_STOP: {
-        bool want = (edge == RISE_AKA_START);
-        value_found_now = (PORTB & (uint32)number3x) == (uint32)number2x;
-        value_found_previously = value_found_now;
-        while ((value_found_now != want || value_found_previously == value_found_now) && run_stop) {
-            value_found_previously = value_found_now;
-            value_found_now = (PORTB & (uint32)number3x) == (uint32)number2x;
-        }
-        break;
+    if ((edge == AUTO || edge == LEVEL_AKA_MATCHING) && CM1CONbits.COUT) {
+        return ANALOG_HELD;
     }
-    default:
-        assert(0);
+    // N.B. the wait is unbounded and current is rebased meanwhile: keep *armed recent (a crossing
+    // noticed after this poll lies after the position minus TRIGGER_SEARCH), so
+    // scope_same_epoch() stays valid
+    while (! CM1CONbits.CEVT && run_stop) {
+        if (edge == AUTO && auto_expired()) {
+            return ANALOG_NONE;
+        }
+        *armed = scope_keep_recent(*armed, get_sample_position(), TRIGGER_SEARCH, CURRENT_REBASE);
     }
+    return CM1CONbits.CEVT ? ANALOG_CROSSED : ANALOG_NONE;
+}
+
+// ScopeDigitalIo on change notice B
+typedef struct {
+    TriggerEdge edge;
+    int watched;
+} DigitalIo;
+
+static int
+digital_position(void *ctx)
+{
+    (void)ctx;
+    return get_sample_position();
 }
 
 static void
-wait_for_end(uint wait_samples)
+digital_arm(void *ctx, int rising, int falling)
 {
-    int i;
-    int once;
+    DigitalIo *io = ctx;
 
-    once = 0;
+    // forget earlier edges, then stamp the first edge latched from now on
+    CNENB = 0;
+    CNNEB = 0;
+    CNFB = 0;
+    stamp_arm_digital();
+    io->watched = rising | falling;
+    CNENB = (uint32)rising;
+    CNNEB = (uint32)falling;
+}
 
-    if (pin_get(PIN_S1, pin_type_digital_input) == 1) {
-        once = 1;
+static bool
+// cppcheck-suppress constParameterCallback ; ScopeDigitalIo's signature, which the host simulation needs mutable
+digital_latched(void *ctx)
+{
+    const DigitalIo *io = ctx;
+
+    return (CNFB & (uint32)io->watched) != 0;
+}
+
+// the sample at which an event stamped `stamp` (or -1) happened; see scope_stamp_sample()
+static int
+stamp_sample(int stamp)
+{
+    int timer;
+    int now;
+    int x;
+
+    if (stamp < 0) {
+        return -1;
     }
+    // read both without scope_isr in between, which runs for hundreds of samples at interval 1
+    x = splx(7);
+    timer = stamp_timer();
+    now = get_sample_position();
+    splx(x);
+    return scope_stamp_sample(now, timer, stamp, capture_period_ticks);
+}
 
-    // wait for trigger and post samples; kill time and go easy on the bus
-    while (run_stop && get_current() < wait_samples+CAPTURE_SAMPLES) {
+static int
+digital_stamp(void *ctx)
+{
+    (void)ctx;
+    return stamp_sample(stamp_get_digital());
+}
+
+static int
+digital_live(void *ctx)
+{
+    (void)ctx;
+    return (int)PORTB;
+}
+
+static bool
+// cppcheck-suppress constParameterCallback ; ScopeDigitalIo's signature, which the host simulation needs mutable
+digital_stop(void *ctx)
+{
+    const DigitalIo *io = ctx;
+
+    return ! run_stop || (io->edge == AUTO && auto_expired());
+}
+
+// Wait for a digital trigger; see scope_digital_wait().  Returns the trigger sample (>= lowest), or
+// -1 if auto timed out or we were stopped.
+static int
+wait_for_digital_trigger(TriggerEdge edge, int trigger_value, int bits_of_interest, int lowest)
+{
+    DigitalIo state = { edge, 0 };
+    const ScopeDigitalIo io = {
+        &state, digital_position, digital_arm, digital_latched, digital_stamp, digital_live, digital_stop,
+    };
+
+    CNCONB = _CNCONB_ON_MASK | _CNCONB_EDGEDETECT_MASK;
+    auto_arm();
+
+    return scope_digital_wait(&io, get_bits_buffer()[0], get_bitbuffer_length(), vtopbits(trigger_value),
+                              vtopbits(bits_of_interest), edge == AUTO || edge == LEVEL_AKA_MATCHING,
+                              edge != FALL_AKA_STOP, lowest, TRIGGER_SEARCH);
+}
+
+// wait until scope_isr has copied all samples before end into adcbuffer
+static void
+wait_for_samples(int end)
+{
+    // N.B. current stays below INT_MAX: it is rebased while waiting for the trigger
+    while (run_stop && (int)get_current() < end) {
         // XXX -- this causes possible power supply noise on 2.6 hacked to use unregulated +/-5V for op amp
         //__asm__("wait");
-        if (! once) {
-            // generate test pattern for loopback testing from a* to b*
-            for (i = 0; i < 9; i++) {
-                pin_set(PIN_A0+i, pin_type_digital_output, 1);
-                pin_set(PIN_A0+i, pin_type_digital_output, 0);
-            }
-            once = 1;
-
-            // resume timer interrupts
-            // XXX -- should this be after sample complete???
-            IEC0bits.T1IE = 1;
-        }
     }
+}
+
+// generate test pattern for loopback testing from a* to b* right after the trigger
+static void
+loopback_test_pattern(void)
+{
+    int i;
+
+    if (pin_get(PIN_S1, pin_type_digital_input) == 1) {
+        return;
+    }
+
+    for (i = 0; i < 9; i++) {
+        pin_set(PIN_A0+i, pin_type_digital_output, 1);
+        pin_set(PIN_A0+i, pin_type_digital_output, 0);
+    }
+
+    // resume timer interrupts
+    // XXX -- should this be after sample complete???
+    IEC0bits.T1IE = 1;
+}
+
+// The sample at which the analog crossing latched by the comparator happened; see
+// scope_analog_crossing().
+static int
+locate_analog_crossing(int armed, int detected, TriggerEdge edge, int trigger_value)
+{
+    int stamp;
+
+    stamp = stamp_sample(stamp_get_analog());
+    if (stamp >= 0) {
+        stamp = scope_same_epoch(stamp, detected, CURRENT_REBASE);
+        wait_for_samples(stamp+STAMP_SLACK+1);
+    } else {
+        wait_for_samples(detected+INTERLEAVE);
+    }
+
+    // CM1 compares rb1 (also sampled by adc3) against dac3, which gets the 10 bit level << 2;
+    // auto and level triggers latch the crossing into the level (see enable_analog_trigger())
+    return scope_analog_crossing(get_adc_buffer(), get_adcbuffer_length(), armed, stamp, detected,
+                                 TRIGGER_SEARCH, trigger_value << 2, edge != FALL_AKA_STOP);
 }
 
 static void stop_capture_scope(void) {
@@ -271,25 +365,41 @@ static void stop_capture_scope(void) {
     DCH2ECONbits.CABORT = 1;
     DCH3ECONbits.CABORT = 1;
     DCH4ECONbits.CABORT = 1;
+    stamp_stop();
+
+    // stop latching digital trigger edges
+    CNCONB = 0;
+    CNENB = 0;
+    CNNEB = 0;
 }
 
 static void
-send_result(uint wait_samples)
+send_result(int start)
 {
     int i;
     int bits;
     short(* bitsbuffer)[BITS_BUFFER_SAMPLES] = get_bits_buffer();
     short* adcbuffer = get_adc_buffer();
 
-    for (i = (int)wait_samples; (uint)i < wait_samples+CAPTURE_SAMPLES; i++) {
+    for (i = start; i < start+CAPTURE_SAMPLES; i++) {
         bits = bitsbuffer[i%INTERLEAVE][(i/INTERLEAVE)%get_bitbuffer_length()];
         printf("%d,%x\n", adcbuffer[i%get_adcbuffer_length()], (uint)ptovbits(bits));
     }
 }
 
 // Entrypoint
+// delay_samples < 0 starts the reported window before the trigger (down to -SCOPE_MAX_PRETRIGGER)
 void scope(int sample_length, TriggerEdge edge, TriggerChannel channel, int trigger_value, int bits_of_interest, int delay_samples)
 {
+    int trigger;
+    int detected;
+    int lowest;
+    int armed;
+    int start;
+    AnalogWait analog;
+
+    assert(delay_samples >= -SCOPE_MAX_PRETRIGGER);
+
     capture_board_claim();
     if (setup_capture_timer_scope(sample_length) < 0) {
         capture_oc_release();
@@ -309,33 +419,70 @@ void scope(int sample_length, TriggerEdge edge, TriggerChannel channel, int trig
     // temporarily turn off the timer interrupt
     IEC0bits.T1IE = 0;
 
+    // N.B. THIS STARTS EVERYTHING GOING!!!  ADCs, ADC DMA, DIGITAL DMA, ETC.!
+    // we sample while waiting for the trigger, so the ring always holds the history before it;
+    // current may be rebased meanwhile, as the wait is unbounded
+    set_current_rebasable(true);
+    stamp_timer_start();
+    start_T3();
+
+    // record the history a negative delay reports before arming the trigger
+    lowest = delay_samples < 0 ? -delay_samples : 0;
+    wait_for_samples(lowest);
+
+    random_trigger_delay();
+
+    analog = ANALOG_NONE;
+    armed = -1;
+    trigger = -1;
     switch (channel) {
     case ANALOG:
-        wait_for_analog_trigger(edge);
+        analog = wait_for_analog_trigger(edge, lowest, &armed);
         break;
     case DIGITAL:
-        wait_for_digital_trigger(edge, trigger_value, bits_of_interest);
+        trigger = wait_for_digital_trigger(edge, trigger_value, bits_of_interest, lowest);
         break;
     default:
         assert(0);
     }
 
+    set_current_rebasable(false);
+
+    start = 0;
     if (run_stop) {
-        // N.B. THIS STARTS EVERYTHING GOING!!!  ADCs, ADC DMA, DIGITAL DMA, ETC.!
-        start_T3();
+        detected = get_sample_position();
 
         set_capturing_pin(true);  // we have triggered
+        loopback_test_pattern();
+
+        if (analog == ANALOG_CROSSED) {
+            trigger = locate_analog_crossing(scope_same_epoch(armed, detected, CURRENT_REBASE), detected,
+                                             edge, trigger_value);
+        } else if (analog == ANALOG_HELD) {
+            // CM1 compares rb1 (also sampled by adc3) against dac3, which gets the 10 bit level << 2
+            wait_for_samples(detected+INTERLEAVE);
+            trigger = scope_analog_held(get_adc_buffer(), get_adcbuffer_length(),
+                                        scope_same_epoch(armed, detected, CURRENT_REBASE), detected,
+                                        trigger_value << 2);
+        } else if (trigger >= 0) {
+            trigger = scope_same_epoch(trigger, detected, CURRENT_REBASE);
+        } else {
+            // auto timed out
+            trigger = detected;
+        }
+        // N.B. trigger >= lowest, so the window does not start before the history we recorded
+        start = trigger + delay_samples;
     }
     set_waiting_pin(false);  // we are no longer waiting for trigger
 
-    wait_for_end((uint)delay_samples);
+    wait_for_samples(start+CAPTURE_SAMPLES);
     // resume timer interrupts
     IEC0bits.T1IE = 1;
 
     stop_capture_scope();
 
     if (run_stop) {
-        send_result((uint)delay_samples);
+        send_result(start);
     }
 
     run_stop = false;

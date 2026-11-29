@@ -97,6 +97,215 @@ test_scope_prescaler_switch(void)
     TEST_ASSERT_EQUAL_INT(2085, t);
 }
 
+// ---- scope trigger position ---------------------------------------------
+
+#define RING  (INTERLEAVE*2*128*10)  // adcbuffer
+#define LANE  (RING/INTERLEAVE)      // one bitsbuffer lane
+
+static short rec_adc[RING];
+static short rec_bits[INTERLEAVE*LANE];
+
+// records absolute samples [from, to) of a signal that is high in [edge, edge+width)
+static void
+record_pulse(int from, int to, int edge, int width)
+{
+    int s;
+    bool high;
+
+    for (s = from; s < to; s++) {
+        high = s >= edge && s < edge+width;
+        rec_adc[s%RING] = high ? 3000 : 500;
+        // virt b0 (rb4) follows the pulse; rb15 (virt b8) is always set and masked off
+        rec_bits[(s%INTERLEAVE)*LANE + (s/INTERLEAVE)%LANE] = (short)(0x8000 | (high ? 0x0010 : 0));
+    }
+}
+
+// the pending samples between scope_isr's copies and the lane 4 DMA pointer,
+// including when the ring wraps between them
+static void
+test_scope_samples_taken(void)
+{
+    int copied;
+    int taken;
+
+    for (copied = 0; copied <= 3*RING; copied += 5*128) {
+        for (taken = copied; taken <= copied + 2*5*128; taken += INTERLEAVE) {
+            snprintf(msg, sizeof(msg), "copied %d taken %d", copied, taken);
+            TEST_ASSERT_EQUAL_INT_MESSAGE(taken, scope_samples_taken(copied, (taken/INTERLEAVE)%LANE, RING), msg);
+        }
+    }
+}
+
+// the edge is found exactly wherever it lies in the search range, also when the
+// range spans the ring wrap and the lane boundaries
+static void
+test_scope_find_edges(void)
+{
+    int base;
+    int edge;
+    int hi;
+    int width = 300;
+    bool rise;
+
+    for (base = RING - 700; base < RING + 700; base += 97) {
+        hi = base + 1000;
+        record_pulse(hi - 2000, hi + 1, base, width);
+        for (edge = base; edge <= base + width; edge += width) {
+            rise = edge == base;
+            snprintf(msg, sizeof(msg), "base %d rise %d", base, rise);
+            TEST_ASSERT_EQUAL_INT_MESSAGE(edge, scope_find_analog_first(rec_adc, RING, hi - 1500, hi, 512 << 2, rise), msg);
+            TEST_ASSERT_EQUAL_INT_MESSAGE(edge, scope_find_digital_edge(rec_bits, LANE, hi, hi - 1500, 0x0010, 0x0010, rise), msg);
+        }
+    }
+}
+
+// with two edges in range both searches return the oldest (comparator and change notification
+// latch the first event after arming); s = hi and s = lo+1 are searched, s = lo is not
+static void
+test_scope_find_edge_bounds(void)
+{
+    record_pulse(0, 3000, 1000, 500);
+
+    // a second rising edge at 2000
+    record_pulse(1999, 2001, 2000, 1000);
+    TEST_ASSERT_EQUAL_INT(1000, scope_find_analog_first(rec_adc, RING, 0, 2500, 2048, true));
+    TEST_ASSERT_EQUAL_INT(1000, scope_find_digital_edge(rec_bits, LANE, 2500, 0, 0x0010, 0x0010, true));
+
+    TEST_ASSERT_EQUAL_INT(2000, scope_find_analog_first(rec_adc, RING, 1999, 2000, 2048, true));
+    TEST_ASSERT_EQUAL_INT(-1, scope_find_analog_first(rec_adc, RING, 2000, 2000, 2048, true));
+    TEST_ASSERT_EQUAL_INT(-1, scope_find_analog_first(rec_adc, RING, 1000, 1999, 2048, true));
+    TEST_ASSERT_EQUAL_INT(2000, scope_find_digital_edge(rec_bits, LANE, 2000, 1999, 0x0010, 0x0010, true));
+    TEST_ASSERT_EQUAL_INT(-1, scope_find_digital_edge(rec_bits, LANE, 2000, 2000, 0x0010, 0x0010, true));
+    TEST_ASSERT_EQUAL_INT(-1, scope_find_digital_edge(rec_bits, LANE, 1999, 1000, 0x0010, 0x0010, true));
+
+    // a level that is already true has no edge in range
+    TEST_ASSERT_EQUAL_INT(-1, scope_find_analog_first(rec_adc, RING, 1100, 1400, 2048, true));
+    TEST_ASSERT_EQUAL_INT(-1, scope_find_digital_edge(rec_bits, LANE, 1400, 1100, 0x0010, 0x0010, true));
+}
+
+// a position held across a rebase of current is mapped back next to the reference, both ways,
+// and keeps its ring index
+static void
+test_scope_same_epoch(void)
+{
+    int r = RING*65536;
+
+    TEST_ASSERT_EQUAL_INT(r + 500, scope_same_epoch(2*r + 500, r + 2000, r));
+    TEST_ASSERT_EQUAL_INT(2*r - 100, scope_same_epoch(r - 100, 2*r + 50, r));
+    TEST_ASSERT_EQUAL_INT(r + 1999, scope_same_epoch(r + 1999, r + 2000, r));
+    TEST_ASSERT_EQUAL_INT((2*r + 500) % RING, scope_same_epoch(2*r + 500, r, r) % RING);
+}
+
+// a search bound held across a wait polled every 100k samples for 3G samples, with current
+// rebased as scope_isr does: it never leaves [now - keep, now], and while the wait is short it
+// keeps its value (in the reported epoch)
+static void
+test_scope_keep_recent(void)
+{
+    long r = RING*65536L;
+    long t;
+    int reported;
+    int x = 5000;
+
+    for (t = 5000; t < 3000000000L; t += 100000) {
+        reported = (int)(t >= 2*r ? r + (t - r) % r : t);
+        x = scope_keep_recent(x, reported, 1280, (int)r);
+        snprintf(msg, sizeof(msg), "t %ld x %d now %d", t, x, reported);
+        TEST_ASSERT_TRUE_MESSAGE(x <= reported && reported - x <= (t < 6300 ? 1300 : 1280), msg);
+    }
+    TEST_ASSERT_EQUAL_INT(5000, scope_keep_recent(5000, 5900, 1280, (int)r));
+}
+
+// while the pattern is false only one mismatching pin is watched, for its edge towards its value,
+// preferring one other than the previous blocker; while it holds, every masked pin is watched for
+// its edge away from its value; unmasked pins never matter
+static void
+test_scope_digital_watch(void)
+{
+    int rising;
+    int falling;
+    int mask = 0x0030;  // rb4, rb5
+
+    // want both high, rb4 high, rb5 low: wait for rb5 to rise
+    TEST_ASSERT_EQUAL_HEX(0x0020, scope_digital_watch(0x8010, 0x0030, mask, 0, &rising, &falling));
+    TEST_ASSERT_EQUAL_HEX(0x0020, rising);
+    TEST_ASSERT_EQUAL_HEX(0, falling);
+
+    // want rb4 high, rb5 low, both high: wait for rb5 to fall
+    scope_digital_watch(0x0030, 0x0010, mask, 0, &rising, &falling);
+    TEST_ASSERT_EQUAL_HEX(0, rising);
+    TEST_ASSERT_EQUAL_HEX(0x0020, falling);
+
+    // both mismatch: the lowest, unless it was the previous blocker
+    TEST_ASSERT_EQUAL_HEX(0x0010, scope_digital_watch(0, 0x0030, mask, 0, &rising, &falling));
+    TEST_ASSERT_EQUAL_HEX(0x0020, scope_digital_watch(0, 0x0030, mask, 0x0010, &rising, &falling));
+    TEST_ASSERT_EQUAL_HEX(0x0010, scope_digital_watch(0, 0x0030, mask, 0x0020, &rising, &falling));
+    // the only mismatching pin is watched again
+    TEST_ASSERT_EQUAL_HEX(0x0020, scope_digital_watch(0x0010, 0x0030, mask, 0x0020, &rising, &falling));
+
+    // the pattern holds: any masked pin leaving its value breaks it
+    TEST_ASSERT_EQUAL_HEX(0x0030, scope_digital_watch(0x8030, 0x0030, mask, 0x0020, &rising, &falling));
+    TEST_ASSERT_EQUAL_HEX(0, rising);
+    TEST_ASSERT_EQUAL_HEX(0x0030, falling);
+    scope_digital_watch(0x0010, 0x0010, mask, 0, &rising, &falling);
+    TEST_ASSERT_EQUAL_HEX(0x0020, rising);
+    TEST_ASSERT_EQUAL_HEX(0x0010, falling);
+}
+
+// A level that holds when armed: the live check (comparator, PORTB) runs a little after the last
+// recorded sample `armed`, and the detection position is read later still.  The input may change
+// in between; the trigger must still land on a recorded sample inside the level.  Both cases were
+// seen on hardware when the live check decided and the detection position placed the trigger.
+#define THRESHOLD  2048
+
+static void
+test_scope_analog_held(void)
+{
+    // the level holds over [1000, 1500)
+    record_pulse(0, 3000, 1000, 500);
+
+    // held well inside: trigger at armed
+    TEST_ASSERT_EQUAL_INT(1200, scope_analog_held(rec_adc, RING, 1200, 1205, THRESHOLD));
+
+    // the input left the level after armed, before detected (detected would be outside it)
+    TEST_ASSERT_EQUAL_INT(1497, scope_analog_held(rec_adc, RING, 1497, 1503, THRESHOLD));
+
+    // the input reached the level after armed, and the detection count lags behind it
+    // (detected would be before the level)
+    TEST_ASSERT_EQUAL_INT(1000, scope_analog_held(rec_adc, RING, 995, 998, THRESHOLD));
+
+    // the recorded data never reach the level (dac3/adc mismatch): detected
+    TEST_ASSERT_EQUAL_INT(700, scope_analog_held(rec_adc, RING, 690, 700, THRESHOLD));
+}
+
+// every armed sample around both ends of the level, across the ring wrap: the trigger is armed
+// itself and inside the level, or the crossing within reach, or detected only without a crossing
+static void
+test_scope_analog_held_lands_in_level(void)
+{
+    int base;
+    int armed;
+    int lag;
+    int t;
+
+    for (base = RING - 40; base < RING + 40; base += 7) {
+        record_pulse(base - 100, base + 200, base, 60);
+        for (armed = base - 20; armed < base + 80; armed++) {
+            for (lag = 0; lag <= 10; lag++) {
+                t = scope_analog_held(rec_adc, RING, armed, armed + lag, THRESHOLD);
+                snprintf(msg, sizeof(msg), "base %d armed %d lag %d -> %d", base, armed, lag, t);
+                if (rec_adc[armed % RING] >= THRESHOLD) {
+                    TEST_ASSERT_EQUAL_INT_MESSAGE(armed, t, msg);
+                } else if (armed < base && base <= armed + lag + INTERLEAVE - 1) {
+                    TEST_ASSERT_EQUAL_INT_MESSAGE(base, t, msg);
+                } else {
+                    TEST_ASSERT_EQUAL_INT_MESSAGE(armed + lag, t, msg);
+                }
+            }
+        }
+    }
+}
+
 // ---- digital_stream Timer3 ----------------------------------------------
 
 static void
@@ -442,6 +651,14 @@ main(void)
     RUN_TEST(test_scope_every_accepted_interval_fits_pr3);
     RUN_TEST(test_scope_interval_limits);
     RUN_TEST(test_scope_prescaler_switch);
+    RUN_TEST(test_scope_samples_taken);
+    RUN_TEST(test_scope_find_edges);
+    RUN_TEST(test_scope_find_edge_bounds);
+    RUN_TEST(test_scope_same_epoch);
+    RUN_TEST(test_scope_keep_recent);
+    RUN_TEST(test_scope_digital_watch);
+    RUN_TEST(test_scope_analog_held);
+    RUN_TEST(test_scope_analog_held_lands_in_level);
     RUN_TEST(test_ds_timer_limits);
     RUN_TEST(test_ds_timer_every_period_smallest_prescaler);
     RUN_TEST(test_ds_packet_sizing);
