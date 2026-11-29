@@ -357,10 +357,8 @@ wave(WaveShape shape, int hz)
         return false;
     }
 
-    delay(500);  // this always takes a while!
+    wave_off();  // this always takes a while!
 
-    T2CONCLR = _T2CON_ON_MASK;
-    while (T2CONbits.ON);    // Wait until Timer2 is fully stopped
     if (square) {
         // square wave
         // prepare OC11
