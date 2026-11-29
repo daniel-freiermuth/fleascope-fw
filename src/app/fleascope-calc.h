@@ -61,13 +61,13 @@ scope_timer_count(int number1, int bus_mhz, int *ps)
 
 // --------------------------------------------------------------- stream
 
-// True when the DMA sample counter `current` is ahead of `sent`.  Both are
+// True when the DMA sample counter `filled` is ahead of `sent`.  Both are
 // free-running unsigned counters that pass INT_MAX and wrap at UINT_MAX
 // during long streams; the signed difference keeps the comparison valid.
 static inline int
-stream_samples_pending(unsigned int current, unsigned int sent)
+stream_samples_pending(unsigned int filled, unsigned int sent)
 {
-    return (int)(current - sent) > 0;
+    return (int)(filled - sent) > 0;
 }
 
 // Bits needed to hold the sum of `averaging` 12-bit ADC samples.
