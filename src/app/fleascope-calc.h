@@ -11,18 +11,24 @@
 
 // ---------------------------------------------------------------- timers
 
-// Type B timer TCKPS code for prescale ratio ps: TCKPS 0..7 ->
-// 1:1,2,4,8,16,32,64,256.  Asserts ps is one of those ratios.
+// Type B timer prescale ratio for TCKPS code tckps: TCKPS 0..7 ->
+// 1:1,2,4,8,16,32,64,256.  Asserts tckps <= 7.
+static inline int
+timer_b_ratio(unsigned tckps)
+{
+    assert(tckps <= 7U);
+    return (tckps == 7U) ? 256 : 1 << tckps;
+}
+
+// Type B timer TCKPS code for prescale ratio ps, the inverse of
+// timer_b_ratio.  Asserts ps is one of the Type B ratios.
 static inline unsigned
 timer_b_tckps(int ps)
 {
     unsigned tckps;
 
-    if (ps == 256) {
-        return 7U;
-    }
-    for (tckps = 0; tckps < 7U; tckps++) {
-        if (ps == 1 << tckps) {
+    for (tckps = 0; tckps <= 7U; tckps++) {
+        if (timer_b_ratio(tckps) == ps) {
             return tckps;
         }
     }
@@ -155,13 +161,13 @@ ds_timer_config(int us_per_sample, int bus_mhz, int *tckps, int *pr3)
     }
     t = us_per_sample * bus_mhz;
 
-    // Type B timer prescalers: TCKPS 0..7 -> 1:1,2,4,8,16,32,64,256.
-    // Pick the smallest one that fits PR3; the guard above ensures 1:256 does.
+    // Pick the smallest Type B prescaler that fits PR3; the guard above
+    // ensures 1:256 does.
     *tckps = 0;
     ps = 1;
     while (t / ps > 65535) {
         (*tckps)++;
-        ps = (*tckps == 7) ? 256 : (1 << *tckps);
+        ps = timer_b_ratio((unsigned)*tckps);
     }
     *pr3 = t / ps - 1;
     return true;

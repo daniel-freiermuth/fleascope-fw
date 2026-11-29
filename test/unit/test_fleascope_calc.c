@@ -27,7 +27,7 @@ void tearDown(void) {}
 
 // ---- Type B timer prescaler ---------------------------------------------
 
-// every Type B prescale ratio maps to its datasheet TCKPS code
+// every Type B TCKPS code maps to its datasheet prescale ratio and back
 static void
 test_timer_b_tckps(void)
 {
@@ -35,7 +35,9 @@ test_timer_b_tckps(void)
     unsigned i;
 
     for (i = 0; i < 8; i++) {
+        TEST_ASSERT_EQUAL_INT(prescale[i], timer_b_ratio(i));
         TEST_ASSERT_EQUAL_UINT(i, timer_b_tckps(prescale[i]));
+        TEST_ASSERT_EQUAL_UINT(i, timer_b_tckps(timer_b_ratio(i)));
     }
 }
 
@@ -124,7 +126,6 @@ test_ds_timer_limits(void)
 static void
 test_ds_timer_every_period_smallest_prescaler(void)
 {
-    static const int prescale[8] = { 1, 2, 4, 8, 16, 32, 64, 256 };
     int max;
     int us;
     int tckps;
@@ -140,9 +141,9 @@ test_ds_timer_every_period_smallest_prescaler(void)
         TEST_ASSERT_TRUE_MESSAGE(ok && tckps >= 0 && tckps <= 7 && pr3 >= 1 && pr3 <= 65535, msg);
 
         t = us * BUS_MHZ;
-        ps = prescale[tckps];
+        ps = timer_b_ratio((unsigned)tckps);
         TEST_ASSERT_TRUE_MESSAGE(t - (pr3 + 1) * ps >= 0 && t - (pr3 + 1) * ps < ps, msg);
-        TEST_ASSERT_FALSE_MESSAGE(tckps > 0 && t / prescale[tckps - 1] <= 65535, msg);
+        TEST_ASSERT_FALSE_MESSAGE(tckps > 0 && t / timer_b_ratio((unsigned)tckps - 1U) <= 65535, msg);
     }
 }
 
