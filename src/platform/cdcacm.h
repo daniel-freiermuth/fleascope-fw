@@ -1,5 +1,7 @@
 // *** cdcacm.h *******************************************************
 
+#define CDCACM_PACKET_SIZE  64  // full-speed max packet size, EP0 and bulk
+
 extern bool force_winusb;
 
 extern bool cdcacm_active;

@@ -118,8 +118,8 @@ stream_data(uint averaging, uint bitwidth)
 
     uint bits_per_sample = stream_bits_per_sample(averaging);
     byte out[3];
-    // one full USB packet (cdcacm sends full 64-byte packets)
-    byte chunk[64];
+    // one full USB packet (cdcacm sends full CDCACM_PACKET_SIZE-byte packets)
+    byte chunk[CDCACM_PACKET_SIZE];
     int used = 0;
 
     // each output sample uses one group of INTERLEAVE interleaved adc samples;
