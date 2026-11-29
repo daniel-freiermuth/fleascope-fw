@@ -75,6 +75,34 @@ flash_operation(unsigned int nvmop)
     FLASH_OPERATION(nvmop);
 }
 
+// raise to IPL7 and suspend DMA, spinning until the suspend takes effect;
+// DMA bus masters must be quiesced before any NVM operation. Returns the
+// previous IPL for flash_resume_dma(). Flash-resident: NEVER call from
+// flash_upgrade_ram().
+static int
+flash_suspend_dma(void)
+{
+    int x;
+
+    x = splx(7);
+
+    DMACONSET = _DMACON_SUSPEND_MASK;
+    while (! DMACONbits.SUSPEND) {
+        // NULL
+    }
+
+    return x;
+}
+
+// resume DMA and restore the IPL returned by flash_suspend_dma()
+static void
+flash_resume_dma(int x)
+{
+    DMACONCLR = _DMACON_SUSPEND_MASK;
+
+    (void)splx(x);
+}
+
 void
 flash_erase_pages(uint32 *addr_in, uint32 npages_in)
 {
@@ -88,12 +116,7 @@ flash_erase_pages(uint32 *addr_in, uint32 npages_in)
     addr = addr_in;
     npages = npages_in;
 
-    x = splx(7);
-
-    DMACONSET = _DMACON_SUSPEND_MASK;
-    while (! DMACONbits.SUSPEND) {
-        // NULL
-    }
+    x = flash_suspend_dma();
 
     // while there are more pages to erase...
     while (npages) {
@@ -107,9 +130,7 @@ flash_erase_pages(uint32 *addr_in, uint32 npages_in)
         addr += FLASH_PAGE_SIZE/sizeof(uint32);
     }
 
-    DMACONCLR = _DMACON_SUSPEND_MASK;
-
-    (void)splx(x);
+    flash_resume_dma(x);
 
 #if SODEBUG
     for (i = 0; i < npages_in*FLASH_PAGE_SIZE/sizeof(uint32); i++) {
@@ -133,12 +154,7 @@ flash_write_words(uint32 *addr_in, const uint32 *data_in, uint32 nwords_in)
     data = data_in;
     nwords = nwords_in;
 
-    x = splx(7);
-
-    DMACONSET = _DMACON_SUSPEND_MASK;
-    while (! DMACONbits.SUSPEND) {
-        // NULL
-    }
+    x = flash_suspend_dma();
 
     while (nwords--) {
         // Convert Address to Physical Address
@@ -154,9 +170,7 @@ flash_write_words(uint32 *addr_in, const uint32 *data_in, uint32 nwords_in)
         data++;
     }
 
-    DMACONCLR = _DMACON_SUSPEND_MASK;
-
-    (void)splx(x);
+    flash_resume_dma(x);
 
 #if SODEBUG
     for (i = 0; i < nwords_in; i++) {
@@ -506,13 +520,8 @@ flash_upgrade(void)
     // N.B. this is an incompatible upgrade; if we crash before we are through,
     // we might be in trouble.
 
-    // disable interrupts
-    (void)splx(7);
-
-    DMACONSET = _DMACON_SUSPEND_MASK;
-    while (! DMACONbits.SUSPEND) {
-        // NULL
-    }
+    // disable interrupts and suspend DMA
+    (void)flash_suspend_dma();
 
     delay(100);
 
