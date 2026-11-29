@@ -113,6 +113,15 @@ parse_const(const char **text, int *value_out)
     return true;
 }
 
+// an optional constant within [min, max]: true when the text is empty (*value
+// keeps its default) or such a constant was parsed, false on a syntax or
+// range error
+static bool
+parse_optional_const(const char **text, int *value, int min, int max)
+{
+    return ! **text || (parse_const(text, value) && *value >= min && *value <= max);
+}
+
 // echo/prompt [on|off]; returns false on a syntax error
 static bool
 mode(const char **text, bool *var)
@@ -151,7 +160,7 @@ command_scope(const char **text)
     number2 = -1;
     number3 = -1;
     number4 = 0;
-    if (**text && (! parse_const(text, &number1) || number1 <= 0)) {
+    if (! parse_optional_const(text, &number1, 1, INT_MAX)) {
         return false;
     }
     if (**text == '+') {
@@ -167,13 +176,13 @@ command_scope(const char **text)
         edge = LEVEL_AKA_MATCHING;
     }
     channel = (**text == '0' && (*text)[1] == 'x') ? DIGITAL : ANALOG;
-    if (**text && (! parse_const(text, &number2) || number2 &~ 1023)) {
+    if (! parse_optional_const(text, &number2, 0, 1023)) {
         return false;
     }
-    if (**text && (! parse_const(text, &number3) || number3 &~ 1023)) {
+    if (! parse_optional_const(text, &number3, 0, 1023)) {
         return false;
     }
-    if (**text && (! parse_const(text, &number4) || number4 < 0 || number4 > 1000000)) {
+    if (! parse_optional_const(text, &number4, 0, 1000000)) {
         return false;
     }
     if (**text) {
@@ -190,14 +199,13 @@ command_stream(const char **text)
     int averaging = 1;              // no averaging
     int bitwidth = 16;              // two-byte little-endian samples
 
-    if (**text && (! parse_const(text, &timer_period_ticks) ||
-                   timer_period_ticks < 2 || timer_period_ticks > 65535)) {
+    if (! parse_optional_const(text, &timer_period_ticks, 2, 65535)) {
         return false;
     }
-    if (**text && (! parse_const(text, &averaging) || averaging < 1 || averaging > 5)) {
+    if (! parse_optional_const(text, &averaging, 1, 5)) {
         return false;
     }
-    if (**text && (! parse_const(text, &bitwidth) || bitwidth < 1 || bitwidth > 16)) {
+    if (! parse_optional_const(text, &bitwidth, 1, 16)) {
         return false;
     }
     if (**text) {
@@ -222,10 +230,10 @@ command_digital_stream(const char **text)
     }
     us_per_sample = 0;         // free-run
     n_samples_per_packet = 0;  // the most that fits one packet
-    if (**text && (! parse_const(text, &us_per_sample) || us_per_sample < 0)) {
+    if (! parse_optional_const(text, &us_per_sample, 0, INT_MAX)) {
         return false;
     }
-    if (**text && (! parse_const(text, &n_samples_per_packet) || n_samples_per_packet <= 0)) {
+    if (! parse_optional_const(text, &n_samples_per_packet, 1, INT_MAX)) {
         return false;
     }
     if (**text) {
