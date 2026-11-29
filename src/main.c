@@ -170,7 +170,7 @@ main(void)  // NOLINT(misc-use-internal-linkage): we're called directly by start
     PB3DIVbits.PBDIV = 0;
     /* Peripheral Bus 4 is by default enabled, set its divisor */
     PB4DIVbits.PBDIV = 0;
-    SYSKEY = 0;  // relock
+    SYSKEY_LOCK();
 
     bus_frequency = 120000000;
 
