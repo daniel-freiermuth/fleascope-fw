@@ -205,10 +205,12 @@ scope_initialize(void)
     ADCANCONbits.ANEN3 = 1;  // Enable ADC0 analog bias/logic
     ADCANCONbits.ANEN4 = 1;  // Enable ADC0 analog bias/logic
 
-    ADCTRG1bits.TRGSRC0 = 0x10;  // OC1 triggers adc0 at 20% of T3
-    ADCTRG1bits.TRGSRC1 = 0x11;  // OC2 triggers adc1 at 40% of T3
-    ADCTRG1bits.TRGSRC2 = 0x12;  // OC3 triggers adc2 at 60% of T3
-    ADCTRG1bits.TRGSRC3 = 0x13;  // OC4 triggers adc3 at 80% of T3
+    // OC compare timing is set per mode by each setup_capture_timer():
+    // scope staggers OC1..OC4 at n/INTERLEAVE of T3, stream fires them together
+    ADCTRG1bits.TRGSRC0 = 0x10;  // OC1 triggers adc0
+    ADCTRG1bits.TRGSRC1 = 0x11;  // OC2 triggers adc1
+    ADCTRG1bits.TRGSRC2 = 0x12;  // OC3 triggers adc2
+    ADCTRG1bits.TRGSRC3 = 0x13;  // OC4 triggers adc3
     ADCTRG2bits.TRGSRC4 = 0x06;  // TMR3 triggers adc4 at 100% of T3
 
     ADCCON1bits.ON = 1;  // turn on adc
