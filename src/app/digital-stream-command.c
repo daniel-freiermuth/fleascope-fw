@@ -32,22 +32,18 @@ setup_board_digital_stream(void)
     set_capturing_pin(false);
 }
 
-static int
+static bool
 setup_timer_digital_stream(int us_per_sample)
 {
     int bus_mhz;
     int tckps;
     int pr3;
-    int rv;
 
     bus_mhz = (int)(bus_frequency / 1000000);
 
-    rv = ds_timer_config(us_per_sample, bus_mhz, &tckps, &pr3);
-    if (rv < 0) {
+    if (! ds_timer_config(us_per_sample, bus_mhz, &tckps, &pr3)) {
         printf("us_per_sample too large (max %d)\n", ds_max_us_per_sample(bus_mhz));
-    }
-    if (rv <= 0) {
-        return rv;
+        return false;
     }
 
     stop_T3();
@@ -57,11 +53,11 @@ setup_timer_digital_stream(int us_per_sample)
     start_T3();
 
     IFS0bits.T3IF = 0;
-    return 1;
+    return true;
 }
 
 static void
-digital_stream_data(int channel_mask, int use_timer,
+digital_stream_data(int channel_mask, bool use_timer,
                     int packet_bits, int packet_bytes)
 {
     int nchans;
@@ -113,7 +109,7 @@ restore_board_digital_stream(void)
 void
 digital_stream(int channel_mask, int us_per_sample, int n_samples_per_packet)
 {
-    int use_timer;
+    bool use_timer;
     int chan_pos[DS_CHANNELS];
     int nchans;
     int packet_bits;
@@ -133,13 +129,10 @@ digital_stream(int channel_mask, int us_per_sample, int n_samples_per_packet)
 
     setup_board_digital_stream();
 
-    use_timer = 0;
-    if (us_per_sample > 0) {
-        use_timer = setup_timer_digital_stream(us_per_sample);
-        if (use_timer < 0) {
-            restore_board_digital_stream();
-            return;
-        }
+    use_timer = us_per_sample > 0;  // 0: free-run
+    if (use_timer && ! setup_timer_digital_stream(us_per_sample)) {
+        restore_board_digital_stream();
+        return;
     }
 
     run_stop = 1;
