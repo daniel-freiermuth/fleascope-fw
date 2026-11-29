@@ -130,7 +130,7 @@ ptovbits(int bits)
     return ((bits&0xfc00)>>7) | ((bits & 0x0070)>>4);
 }
 
-int
+static int
 vtopbits(int bits)
 {
     return ((bits&0x01f8)<<7) | ((bits&0x0007)<<4);
