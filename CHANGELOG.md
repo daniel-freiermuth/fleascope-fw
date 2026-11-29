@@ -7,6 +7,8 @@ All notable changes to the firmware are documented here.
 ## [Unreleased]
 
 ### Changed
+- **`scope ~` (auto) times out after 200 ms** of core-timer time, instead of after 1,000,000
+  polls of the trigger condition.
 - **`wave` refuses out-of-range frequencies with `bad frequency`** and leaves the running
   waveform untouched; before, any nonzero frequency up to 10 MHz but outside the shape's range
   (square 10 Hz – 4 MHz, sine/triangle/ekg 2 Hz – 40 kHz) silently stopped the generator.

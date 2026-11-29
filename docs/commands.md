@@ -81,7 +81,7 @@ Trigger modes:
 | level (none) | waits until the input is above `level` | waits until the masked inputs equal `bits` |
 | `+` | waits for the input to rise through `level` | waits for the masked inputs to start matching `bits` |
 | `-` | waits for the input to fall through `level` | waits for the masked inputs to stop matching `bits` |
-| `~` | like level, but captures anyway after a timeout of about 1,000,000 polls | same |
+| `~` | like level, but captures anyway after a timeout of 200 ms | same |
 
 Level and edge triggers wait until they fire or Ctrl-C. Hosts always pass a
 trigger; without one, the analog threshold is set to the top of its range.
