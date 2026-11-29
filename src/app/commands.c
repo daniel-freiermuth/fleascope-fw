@@ -32,13 +32,13 @@ static const char * const help_commands =
 "echo [on|off], prompt [on|off]\n"
 ;
 
-void
+static void
 stop(void)
 {
     run_stop = false;
 }
 
-void
+static void
 parse_trim(const char **text)
 {
     while (**text == ' ' || **text == '\t') {
@@ -46,7 +46,7 @@ parse_trim(const char **text)
     }
 }
 
-bool
+static bool
 parse_word(const char **text, const char *word)
 {
     size_t len;
