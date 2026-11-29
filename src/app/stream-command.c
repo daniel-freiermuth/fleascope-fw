@@ -156,9 +156,7 @@ void stream(uint timer_period_ticks, uint averaging, uint bitwidth)
     setup_board_stream();
     setup_capture_timer(timer_period_ticks);
 
-    run_stop = 1;
-    main_command = NULL;
-    terminal_command_ack_discard();
+    capture_begin();
 
     prepare_dma();
 

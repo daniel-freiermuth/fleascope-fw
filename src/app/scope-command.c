@@ -303,9 +303,7 @@ void scope(int sample_length, TriggerEdge edge, TriggerChannel channel, int trig
         return;
     }
 
-    run_stop = 1;
-    main_command = NULL;
-    terminal_command_ack_discard();
+    capture_begin();
 
     prepare_dma_scope();
 
