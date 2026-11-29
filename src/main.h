@@ -112,16 +112,6 @@ _general_exception_context(void);  // NOLINT(bugprone-reserved-identifier,cert-d
 void
 _bootstrap_exception_handler(void);  // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp): name required by XC32 startup code
 
-typedef void (*flash_upgrade_ram_begin_f)(void);
-
-void
-__longramfunc__
-__attribute__((nomips16))
-flash_upgrade_ram_begin(void);
-
-void
-flash_upgrade_ram_end(void);
-
 #define MAIN_INCLUDED  1
 #endif  // MAIN_INCLUDED
 
