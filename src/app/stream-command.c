@@ -32,7 +32,6 @@
 
 
 // Ideas for config
-// - bitwidth
 // - channels
 
 static void setup_capture_timer(uint t) {
@@ -56,7 +55,7 @@ static void setup_capture_timer(uint t) {
     OC_PULSE_T3(4, 0, 2, while(OC4CONbits.ON));
 }
 
-// prepare for DMA to capture samples imminently -- THIS IS EVERYTHING EXCEPT "T3CONSET = _T3CON_ON_MASK;"
+// prepare for DMA to capture samples imminently -- THIS IS EVERYTHING EXCEPT start_T3()
 static void
 prepare_dma(void)
 {
