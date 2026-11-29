@@ -63,19 +63,6 @@ params_get(int param)
     return (int32)current()[PARAMS_OFFSET(param)/sizeof(uint32)];
 }
 
-void
-params_set(int param, int32 value)
-{
-    uint32 word;
-
-    assert(param >= 0 && param < PARAM_LAST);
-    if (params_get(param) == value) {
-        return;
-    }
-    word = (uint32)value;
-    update(PARAMS_OFFSET(param), &word, 1);
-}
-
 const char *
 params_get_name(void)
 {
