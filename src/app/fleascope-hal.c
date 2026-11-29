@@ -1,4 +1,5 @@
 #include "main.h"
+#include "fleascope-calc.h"
 
 static short dmabuffer[INTERLEAVE][2][DMA_HALF_SAMPLES];  // filled by adc dma hardware
 
@@ -389,8 +390,7 @@ wave(WaveShape shape, int hz)
 
     TMR2 = 0;
     PR2 = (uint32)(t-1);
-    assert(ps == 1 || ps == 16 || ps == 256);
-    T2CON = (ps==256?7U:(ps==16?4U:0U)) <<_T2CON_TCKPS_POSITION;  // 1:ps prescale
+    T2CON = timer_b_tckps(ps) << _T2CON_TCKPS_POSITION;  // 1:ps prescale
 
     if (square) {
         // square wave
