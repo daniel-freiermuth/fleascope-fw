@@ -64,8 +64,7 @@ static int setup_capture_timer_scope(int number1) {
     g++;
     TMR3 = 0;
     PR3 = (uint32)(t-1);
-    assert(ps == 1 || ps == 16);
-    T3CON = (ps==16?4U:0U) <<_T3CON_TCKPS_POSITION;  // 1:ps prescale
+    T3CON = timer_b_tckps(ps) << _T3CON_TCKPS_POSITION;  // 1:ps prescale
 
     // configure adc trigger output compares
 

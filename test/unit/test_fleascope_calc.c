@@ -6,6 +6,7 @@
 // digital_stream, digital_stream packet sizing and bit packing, and stream
 // sample packing.
 
+#include <assert.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -23,6 +24,20 @@ static char msg[128];
 
 void setUp(void) {}
 void tearDown(void) {}
+
+// ---- Type B timer prescaler ---------------------------------------------
+
+// every Type B prescale ratio maps to its datasheet TCKPS code
+static void
+test_timer_b_tckps(void)
+{
+    static const int prescale[8] = { 1, 2, 4, 8, 16, 32, 64, 256 };
+    unsigned i;
+
+    for (i = 0; i < 8; i++) {
+        TEST_ASSERT_EQUAL_UINT(i, timer_b_tckps(prescale[i]));
+    }
+}
 
 // ---- scope Timer3 -------------------------------------------------------
 
@@ -421,6 +436,7 @@ int
 main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_timer_b_tckps);
     RUN_TEST(test_scope_max_interval);
     RUN_TEST(test_scope_every_accepted_interval_fits_pr3);
     RUN_TEST(test_scope_interval_limits);

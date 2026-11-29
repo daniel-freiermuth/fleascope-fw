@@ -4,10 +4,31 @@
 // No SFR access and no I/O, so test/unit/test_fleascope_calc.c can compile this
 // header with a host compiler (make unit-test).  Keep it that way.
 //
-// Requires MSPS and INTERLEAVE (fleascope-hal.h).
+// Requires MSPS and INTERLEAVE (fleascope-hal.h) and assert().
 
 #ifndef FLEASCOPE_CALC_H
 #define FLEASCOPE_CALC_H
+
+// ---------------------------------------------------------------- timers
+
+// Type B timer TCKPS code for prescale ratio ps: TCKPS 0..7 ->
+// 1:1,2,4,8,16,32,64,256.  Asserts ps is one of those ratios.
+static inline unsigned
+timer_b_tckps(int ps)
+{
+    unsigned tckps;
+
+    if (ps == 256) {
+        return 7U;
+    }
+    for (tckps = 0; tckps < 7U; tckps++) {
+        if (ps == 1 << tckps) {
+            return tckps;
+        }
+    }
+    assert(false);
+    return 0;
+}
 
 // ---------------------------------------------------------------- scope
 
