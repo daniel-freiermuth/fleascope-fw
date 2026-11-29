@@ -11,7 +11,7 @@
 #define SAMPLES  (2000*MSPS/20)  // approximate width of display canvas
 #define EXTRA  200  // extra samples in case web page wants to fine-scale
 #define CAPTURE_SAMPLES  (SAMPLES+EXTRA)  // samples captured after wait_samples and sent to host
-#define AUTO_TRIGGER_LOOPS  1000000  // auto-trigger timeout; XXX -- tune this!
+#define AUTO_TIMEOUT_MS  200  // auto triggers capture anyway after this long without a trigger
 
 // command line:
 // <sampleinterval> [+-=](<voltage>|0x<bits>) [<slew>|0x<mask>] [<delaysamples>]
@@ -135,14 +135,27 @@ random_trigger_delay(void)
     }
 }
 
+static uint auto_start;
+
+static void
+auto_arm(void)
+{
+    auto_start = _CP0_GET_COUNT();
+}
+
+// N.B. the core timer counts at half SYSCLK, which is bus_frequency here (PBxDIV = 1)
+static bool
+auto_expired(void)
+{
+    return _CP0_GET_COUNT() - auto_start > bus_frequency/2/1000*AUTO_TIMEOUT_MS;
+}
+
 static void
 wait_for_analog_trigger(TriggerEdge edge)
 {
-    int loop;
-
     random_trigger_delay();
 
-    loop = 0;
+    auto_arm();
 
     // wait for trigger
     // start looking for trigger now
@@ -151,7 +164,7 @@ wait_for_analog_trigger(TriggerEdge edge)
 
     switch (edge) {
         case AUTO:
-            while (!CM1CONbits.COUT && loop++ <= AUTO_TRIGGER_LOOPS && run_stop) {
+            while (!CM1CONbits.COUT && ! auto_expired() && run_stop) {
             }
             break;
         case LEVEL_AKA_MATCHING:
@@ -172,11 +185,9 @@ wait_for_analog_trigger(TriggerEdge edge)
 static void
 wait_for_digital_trigger(TriggerEdge edge, int number2, int number3)
 {
-    int loop;
-
     random_trigger_delay();
 
-    loop = 0;
+    auto_arm();
 
     // wait for trigger
     int number2x;
@@ -189,7 +200,7 @@ wait_for_digital_trigger(TriggerEdge edge, int number2, int number3)
 
     switch (edge) {
     case AUTO:
-        while ((PORTB & (uint32)number3x) != (uint32)number2x && loop++ <= AUTO_TRIGGER_LOOPS && run_stop) {
+        while ((PORTB & (uint32)number3x) != (uint32)number2x && ! auto_expired() && run_stop) {
         }
         break;
     case LEVEL_AKA_MATCHING:
