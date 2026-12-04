@@ -358,11 +358,12 @@ send_result(int start)
 {
     int i;
     int bits;
-    short(* bitsbuffer)[BITS_BUFFER_SAMPLES] = get_bits_buffer();
+    const short* bitsbuffer = get_bits_buffer()[0];
+    int lane = get_bitbuffer_length();
     short* adcbuffer = get_adc_buffer();
 
     for (i = start; i < start+CAPTURE_SAMPLES; i++) {
-        bits = bitsbuffer[i%INTERLEAVE][(i/INTERLEAVE)%get_bitbuffer_length()];
+        bits = scope_digital_sample(bitsbuffer, lane, i);
         printf("%d,%x\n", adcbuffer[i%get_adcbuffer_length()], (uint)ptovbits(bits));
     }
 }
