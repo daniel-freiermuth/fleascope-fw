@@ -186,46 +186,6 @@ pin_set(IN int pin_number, IN int pin_type, IN int32 value)
     }
 }
 
-// this function gets a pin variable!
-int32
-pin_get(IN int pin_number, IN int pin_type)
-{
-    int32 value;
-    uint32 offset;
-
-    value = 0;
-
-    if (pin_number == PIN_UNASSIGNED) {
-        return value;
-    }
-
-    (void)pin_type;  // only checked by assert()
-    assert(pin_type == pin_type_digital_input || pin_type == pin_type_digital_output);
-
-    // get the value of the PIC32 pin
-    switch (pin_port(pin_number, &offset)) {
-        case 'A':
-            value = !! (PORTA & 1 << offset);
-            break;
-        case 'B':
-            value = !! (PORTB & 1 << offset);
-            break;
-        case 'C':
-            value = !! (PORTC & 1 << offset);
-            break;
-        case 'E':
-            value = !! (PORTE & 1 << offset);
-            break;
-        case 'G':
-            value = !! (PORTG & 1 << offset);
-            break;
-        default:
-            break;
-    }
-
-    return value;
-}
-
 
 void
 pin_clear(void)
