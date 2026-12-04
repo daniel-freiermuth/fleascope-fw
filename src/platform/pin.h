@@ -55,10 +55,6 @@ pin_declare(IN int pin_number, IN int pin_type);
 void
 pin_set(IN int pin_number, IN int pin_type, IN int32 value);
 
-// this function gets a pin variable!
-int32
-pin_get(IN int pin_number, IN int pin_type);
-
 
 void
 pin_clear(void);
