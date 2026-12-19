@@ -105,6 +105,9 @@ All notable changes to the firmware are documented here.
   `test_get_line_coding_shorter_than_a_coding_replies_its_start` in `test/unit/test_usb.c`.
 
 ### Removed
+- The `edit` argument of `terminal_command_ack()` in `src/platform/terminal.c`. It reprinted
+  the pending line for StickOS's BASIC `edit` command, which went with the interpreter; every
+  caller passed false. The acknowledgement still clears the line and re-arms the endpoint.
 - The unused `SPL_SERIAL` and the ZigFlea `SPL_IRQ4` interrupt-level macros in
   `src/platform/util.h`, with their `XXX -- fix all this!!!` comment. `SPL_IRQ4` was only read
   in a redundant disjunct of an `assert()` in `src/platform/terminal.c` (both macros were 4),

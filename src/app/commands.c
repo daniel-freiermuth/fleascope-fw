@@ -440,7 +440,7 @@ main_run(void)
         // a capture command acks its line itself, so Ctrl-C reaches it
         if (main_command) {
             main_command = NULL;
-            terminal_command_ack(false);
+            terminal_command_ack();
         }
     }
 }

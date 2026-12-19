@@ -13,7 +13,7 @@ void
 terminal_command_discard(bool discard);
 
 void
-terminal_command_ack(bool edit);
+terminal_command_ack(void);
 
 void
 terminal_command_ack_discard(void);

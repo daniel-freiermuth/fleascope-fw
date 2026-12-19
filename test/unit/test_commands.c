@@ -206,9 +206,8 @@ terminal_poll(void)
 }
 
 void
-terminal_command_ack(bool edit)
+terminal_command_ack(void)
 {
-    (void)edit;
 }
 
 void

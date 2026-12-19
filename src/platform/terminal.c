@@ -459,7 +459,7 @@ terminal_command_discard(bool discard_in)
 // this function acknowledges receipt of an FTDI command from upper
 // level code.
 void
-terminal_command_ack(bool edit)
+terminal_command_ack(void)
 {
     int x;
     bool boo;
@@ -467,13 +467,8 @@ terminal_command_ack(bool edit)
     ki = 0;
     hist_first = true;
 
-    if (! edit) {
-        memset(command, 0, sizeof(command));
-        cursor = 0;
-    } else {
-        printf("%s", command);
-        cursor = (int)strlen(command);
-    }
+    memset(command, 0, sizeof(command));
+    cursor = 0;
     echo_origin = cursor;
 
     // if we had extra left over from last time...
@@ -500,7 +495,7 @@ void
 terminal_command_ack_discard(void)
 {
     discard = true;
-    terminal_command_ack(false);
+    terminal_command_ack();
 }
 
 // this function is called by upper level code in response to an
