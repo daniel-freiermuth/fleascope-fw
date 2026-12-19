@@ -392,7 +392,7 @@ flash_upgrade(void)
         // wait for an hex command line
         if (main_command) {
             main_command = NULL;
-            terminal_command_ack(false);
+            terminal_command_ack();
         }
 
         while (! main_command) {
@@ -512,7 +512,7 @@ flash_upgrade(void)
     if (! begun || ! done || error) {
         if (main_command) {
             main_command = NULL;
-            terminal_command_ack(false);
+            terminal_command_ack();
         }
 
         // we're in trouble!

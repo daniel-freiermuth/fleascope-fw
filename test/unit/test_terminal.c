@@ -171,12 +171,12 @@ test_pipelined_lines_run_in_order(void)
     TEST_ASSERT_EQUAL_INT(1, lines);
     TEST_ASSERT_EQUAL_STRING("ver", line);
 
-    terminal_command_ack(false);
+    terminal_command_ack();
     TEST_ASSERT_EQUAL_INT(2, lines);
     TEST_ASSERT_EQUAL_STRING("help", line);
     TEST_ASSERT_EQUAL_INT(0, acks);
 
-    terminal_command_ack(false);
+    terminal_command_ack();
     TEST_ASSERT_EQUAL_INT(2, lines);
     TEST_ASSERT_EQUAL_INT(1, acks);
 }
@@ -189,16 +189,16 @@ test_pipelined_line_longer_than_previous_is_intact(void)
     TEST_ASSERT_FALSE(host_sends("ver\rh\rhelp\r"));
     TEST_ASSERT_EQUAL_STRING("ver", line);
 
-    terminal_command_ack(false);
+    terminal_command_ack();
     TEST_ASSERT_EQUAL_INT(2, lines);
     TEST_ASSERT_EQUAL_STRING("h", line);
 
-    terminal_command_ack(false);
+    terminal_command_ack();
     TEST_ASSERT_EQUAL_INT(3, lines);
     TEST_ASSERT_EQUAL_STRING("help", line);
     TEST_ASSERT_EQUAL_INT(0, acks);
 
-    terminal_command_ack(false);
+    terminal_command_ack();
     TEST_ASSERT_EQUAL_INT(3, lines);
     TEST_ASSERT_EQUAL_INT(1, acks);
 }
@@ -226,7 +226,7 @@ test_capture_rearms_endpoint_and_discards_pipelined_line(void)
     TEST_ASSERT_FALSE(host_sends("ver\r"));
     TEST_ASSERT_EQUAL_INT(2, lines);
     TEST_ASSERT_EQUAL_STRING("ver", line);
-    terminal_command_ack(false);
+    terminal_command_ack();
     TEST_ASSERT_EQUAL_INT(2, lines);
     TEST_ASSERT_EQUAL_INT(2, acks);
 }
@@ -262,7 +262,7 @@ host_enters(const char *expected)
     terminal_poll();
     TEST_ASSERT_EQUAL_STRING(expected, line);
     TEST_ASSERT_EQUAL_STRING(expected, screen);
-    terminal_command_ack(false);
+    terminal_command_ack();
     memset(screen, 0, sizeof(screen));
     col = 0;
 }

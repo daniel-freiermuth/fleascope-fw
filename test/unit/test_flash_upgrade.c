@@ -329,9 +329,8 @@ terminal_poll(void)
 }
 
 void
-terminal_command_ack(bool edit)
+terminal_command_ack(void)
 {
-    TEST_ASSERT_FALSE(edit);
     acks++;
 }
 
