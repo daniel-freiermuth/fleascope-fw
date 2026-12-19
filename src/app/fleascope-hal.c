@@ -221,31 +221,28 @@ declare_indicator_pins(void)
     pin_declare(PIN_E3);
 }
 
-// one-time peripheral module disable (PMD) configuration
-void
-configure_pmd_once(void)
+// power down the peripheral modules the firmware does not use (PMD); with
+// PMDL1WAY = ON this can be done only once per reset, so scope_initialize()
+// calls it last, after the boot-time module setup
+static void
+configure_pmd(void)
 {
-    static int once;
+    /* unlock system for clock configuration */
+    SYSKEY_UNLOCK();
 
-    if (! once) {
-        once = 1;
-        /* unlock system for clock configuration */
-        SYSKEY_UNLOCK();
+    CFGCONbits.PMDLOCK = 0;
 
-        CFGCONbits.PMDLOCK = 0;
+    PMD1 = 0x00000310;  // EEMD CTMUMD DAC1
+    PMD2 = 0x0013001a;  // OPA5MD OPA2MD OPA1MD, CMP5MD C4MPMD CMP2MD
+    PMD3 = 0xfbf0ffff;  // all OC/IC except OC11MD (wave) OC4MD OC3MD OC2MD OC1MD (adc triggers)
+    PMD4 = 0x0fff01e8;  // all PWM/T except T5 (trigger timestamps) T3 T2 T1
+    PMD5 = 0xf20f3f3f;  // all CAN/USB/I2C/SPI/U except USB1
+    PMD6 = 0x0f0d0300;  // all QE/PMP/REFO except REFO3 REFO4
 
-        PMD1 = 0x00000310;  // EEMD CTMUMD DAC1
-        PMD2 = 0x0013001a;  // OPA5MD OPA2MD OPA1MD, CMP5MD C4MPMD CMP2MD
-        PMD3 = 0xfbf0ffff;  // all OC/IC except OC11MD (wave) OC4MD OC3MD OC2MD OC1MD (adc triggers)
-        PMD4 = 0x0fff01e8;  // all PWM/T except T5 (trigger timestamps) T3 T2 T1
-        PMD5 = 0xf20f3f3f;  // all CAN/USB/I2C/SPI/U except USB1
-        PMD6 = 0x0f0d0300;  // all QE/PMP/REFO except REFO3 REFO4
+    CFGCONbits.PMDLOCK = 1;
 
-        CFGCONbits.PMDLOCK = 1;
-
-        /* Lock system since done with clock configuration */
-        SYSKEY_LOCK();
-    }
+    /* Lock system since done with clock configuration */
+    SYSKEY_LOCK();
 }
 
 // Configure dma channel n to copy PORTB into bitsbuffer[n], one 2 byte cell
@@ -370,6 +367,8 @@ scope_initialize(void)
 
     STAMP_DMA(6, _CHANGE_NOTICE_B_VECTOR, 0);  // irq numbers equal vector numbers
     STAMP_DMA(7, _COMPARATOR_1_VECTOR, 1);
+
+    configure_pmd();
 }
 
 // scraped from flea-scope measuring fg-100!
@@ -574,12 +573,10 @@ void capture_begin(void)
     terminal_command_ack_discard();
 }
 
-// Clock and pin setup for an analog capture (scope/stream): turn both indicator
-// pins off (main() lights them at boot). Undone by capture_oc_release().
+// Pin setup for an analog capture (scope/stream): turn both indicator pins off
+// (main() lights them at boot). Undone by capture_oc_release().
 void capture_board_claim(void)
 {
-    configure_pmd_once();
-
     declare_indicator_pins();
 
     set_capturing_pin(false);

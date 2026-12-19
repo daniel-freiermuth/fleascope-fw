@@ -21,13 +21,12 @@
 //   virt:  b8    b7    b6    b5    b4    b3    b2    b1    b0
 //   phys: rb15  rb14  rb13  rb12  rb11  rb10   rb6   rb5   rb4
 
+// turn both indicator pins off (main() lights them at boot)
 static void
-setup_board_digital_stream(void)
+indicator_pins_off(void)
 {
-    configure_pmd_once();
-
-    set_waiting_pin(false);
     set_capturing_pin(false);
+    set_waiting_pin(false);
 }
 
 static bool
@@ -94,13 +93,6 @@ digital_stream_data(int channel_mask, bool use_timer,
     }
 }
 
-static void
-restore_board_digital_stream(void)
-{
-    set_capturing_pin(false);
-    set_waiting_pin(false);
-}
-
 // Entrypoint
 void
 digital_stream(int channel_mask, int us_per_sample, int n_samples_per_packet)
@@ -123,11 +115,10 @@ digital_stream(int channel_mask, int us_per_sample, int n_samples_per_packet)
     }
     packet_bytes = (packet_bits + 7) >> 3;
 
-    setup_board_digital_stream();
+    indicator_pins_off();
 
     use_timer = us_per_sample > 0;  // 0: free-run
     if (use_timer && ! setup_timer_digital_stream(us_per_sample)) {
-        restore_board_digital_stream();
         return;
     }
 
@@ -143,5 +134,5 @@ digital_stream(int channel_mask, int us_per_sample, int n_samples_per_packet)
 
     terminal_command_discard(false);
 
-    restore_board_digital_stream();
+    indicator_pins_off();
 }
