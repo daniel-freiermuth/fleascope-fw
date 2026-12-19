@@ -248,6 +248,9 @@ $(HOST_DIR)/%: test/unit/%.c $(HOST_LIB)
 # test_usb compiles in usb.c, whose buffer descriptors hold 32-bit addresses
 # cast from pointers through int; without PIE its statics lie below 2 GiB
 $(HOST_DIR)/test_usb: HOST_LDFLAGS := -no-pie
+# usb.c indexes its endpoint table with numbers the host sends: an index
+# past the table traps instead of corrupting the statics that follow it
+$(HOST_DIR)/test_usb: private HOST_CFLAGS += -fsanitize=bounds -fsanitize-trap=bounds
 
 test: unit-test
 

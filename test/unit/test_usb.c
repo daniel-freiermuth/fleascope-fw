@@ -988,6 +988,72 @@ test_bulk_out_packet_past_packetsize_hands_over_what_was_armed(void)
     TEST_ASSERT_EQUAL_MEMORY(line, receive_data, sizeof(line)-1);
 }
 
+// ---- CLEAR_FEATURE(ENDPOINT_HALT)
+
+// the host clears a halt to recover a bulk endpoint: its data toggle
+// restarts at DATA0, and the request is acknowledged
+static void
+test_clear_endpoint_halt_resets_the_endpoints_toggles(void)
+{
+    static const byte line[] = "ok\r";
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+    host_out(bulk_out_ep, line, sizeof(line)-1);
+    TEST_ASSERT_EQUAL_INT(BD_FLAGS_DATA, endpoints[bulk_out_ep].toggle[0]);
+
+    host_setup(0x02, REQUEST_CLEAR_FEATURE, 0 /*ENDPOINT_HALT*/, bulk_out_ep, 0);
+    status_stage_in();
+    TEST_ASSERT_TRUE(status_data1);
+    TEST_ASSERT_EQUAL_INT(0, endpoints[bulk_out_ep].toggle[0]);
+    TEST_ASSERT_EQUAL_INT(0, endpoints[bulk_out_ep].toggle[1]);
+}
+
+// wIndex comes from the host: an endpoint number past the device's table
+// (4..15, IN or OUT) must not be written through, in any build
+static void
+test_clear_endpoint_halt_of_an_endpoint_past_the_table_writes_nothing(void)
+{
+    static const uint16 indexes[] = { ENDPOINTS, 0x8f, 0x0f, 0x80|ENDPOINTS };
+    struct endpoint before[ENDPOINTS];
+    byte in_ep, out_ep, i_ep;
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+    memcpy(before, endpoints, sizeof(before));
+    in_ep = bulk_in_ep;
+    out_ep = bulk_out_ep;
+    i_ep = int_ep;
+
+    for (int i = 0; i < (int)LENGTHOF(indexes); i++) {
+        host_setup(0x02, REQUEST_CLEAR_FEATURE, 0 /*ENDPOINT_HALT*/, indexes[i], 0);
+        status_stage_in();
+        TEST_ASSERT_TRUE(status_data1);
+        // EP0's own state moves with every transfer; the others stay put
+        TEST_ASSERT_EQUAL_MEMORY(before+1, endpoints+1, sizeof(before)-sizeof(before[0]));
+    }
+    TEST_ASSERT_EQUAL_INT(in_ep, bulk_in_ep);
+    TEST_ASSERT_EQUAL_INT(out_ep, bulk_out_ep);
+    TEST_ASSERT_EQUAL_INT(i_ep, int_ep);
+
+    // EP0 still answers
+    get_descriptor(DEVICE_DESCRIPTOR, 0, 8);
+    TEST_ASSERT_EQUAL_INT(8, nreply);
+}
+
+// clearing a halt on EP0 must not touch the toggles of the control transfer
+// it arrives on: its status stage is still DATA1
+static void
+test_clear_endpoint_halt_of_ep0_keeps_the_control_toggles(void)
+{
+    host_setup(0x02, REQUEST_CLEAR_FEATURE, 0 /*ENDPOINT_HALT*/, 0x80, 0);
+    status_stage_in();
+    TEST_ASSERT_TRUE(status_data1);
+
+    get_descriptor(DEVICE_DESCRIPTOR, 0, 8);
+    TEST_ASSERT_EQUAL_INT(8, nreply);
+}
+
 int
 main(void)
 {
@@ -1020,5 +1086,8 @@ main(void)
     RUN_TEST(test_get_line_coding_shorter_than_a_coding_replies_its_start);
     RUN_TEST(test_class_in_longer_than_the_buffer_stays_in_it);
     RUN_TEST(test_bulk_out_packet_past_packetsize_hands_over_what_was_armed);
+    RUN_TEST(test_clear_endpoint_halt_resets_the_endpoints_toggles);
+    RUN_TEST(test_clear_endpoint_halt_of_an_endpoint_past_the_table_writes_nothing);
+    RUN_TEST(test_clear_endpoint_halt_of_ep0_keeps_the_control_toggles);
     return UNITY_END();
 }
