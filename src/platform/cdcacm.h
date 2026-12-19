@@ -14,6 +14,9 @@ cdcacm_print(const byte *buffer, int length);
 void
 cdcacm_command_ack(void);
 
+uint32
+cdcacm_dropped(void);
+
 void
 cdcacm_register(cdcacm_receive_cbfn receive);
 
