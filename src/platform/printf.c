@@ -231,27 +231,6 @@ snprintf(char *buffer, size_t length, const char *format, ...)
     return n;
 }
 
-// sprintf/vsprintf callers supply no buffer length; this is the bound used.
-#define SPRINTF_UNBOUNDED  32767
-
-int
-vsprintf(char *buffer, const char *format, va_list ap)
-{
-    return vsnprintf(buffer, SPRINTF_UNBOUNDED, format, ap);
-}
-
-int
-sprintf(char *buffer, const char *format, ...)
-{
-    int n;
-    va_list ap;
-
-    va_start(ap, format);
-    n = vsprintf(buffer, format, ap);
-    va_end(ap);
-    return n;
-}
-
 
 static char printf_buffer[BASIC_OUTPUT_LINE_SIZE+2];  // 2 for \r\n
 
