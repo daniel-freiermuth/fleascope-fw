@@ -176,6 +176,8 @@ static bool zlp_owed;  // the last armed packet was full and nothing followed ye
 
 static bool discard;  // true when we don't think anyone is listening
 
+static uint32 dropped;  // cdcacm_print calls whose data was dropped
+
 // arms packets until both buffer descriptors are busy. Called at splx(5) or
 // from the usb isr.
 static void
@@ -232,6 +234,7 @@ cdcacm_print(const byte *buffer, int length)
 
     if (! cdcacm_attached || discard) {
         // DISCARD here
+        dropped++;
         return;
     }
 
@@ -257,6 +260,7 @@ cdcacm_print(const byte *buffer, int length)
         splx(x);
         if (msecs-start > 1000) {
             discard = true;
+            dropped++;
             return;
         }
         x = splx(5);
@@ -386,6 +390,15 @@ cdcacm_command_ack(void)
     splx(x);
 }
 
+
+// number of cdcacm_print calls whose data was dropped, without a reader or
+// while discarding; it only grows, so a caller that compares it before and
+// after its prints sees a loss even if an OUT packet ended discard since
+uint32
+cdcacm_dropped(void)
+{
+    return dropped;
+}
 
 // this function implements the CDCACM usb bulk transfer.
 static int

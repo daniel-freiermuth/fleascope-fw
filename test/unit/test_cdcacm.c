@@ -413,6 +413,28 @@ test_wraparound_keeps_every_byte_in_order(void)
     }
 }
 
+// every print the host does not get is counted, also after the host is back
+static void
+test_dropped_counts_every_print_lost_to_a_missing_reader(void)
+{
+    uint32 before = cdcacm_dropped();
+
+    print(NRX*PACKET_SIZE, true);
+    TEST_ASSERT_EQUAL_UINT32(before, cdcacm_dropped());
+    print(10, false);  // nothing completes: times out
+    TEST_ASSERT_EQUAL_UINT32(before + 1, cdcacm_dropped());
+
+    drain();
+    print(5, false);  // still discarding
+    TEST_ASSERT_EQUAL_UINT32(before + 2, cdcacm_dropped());
+
+    out_packet();
+    print(7, true);
+    drain();
+    TEST_ASSERT_EQUAL_UINT32(before + 2, cdcacm_dropped());
+    assert_received_expected();
+}
+
 // no reader for a second: output is dropped until the host sends a packet
 static void
 test_no_reader_for_a_second_discards_output_until_an_out_packet(void)
@@ -522,6 +544,7 @@ main(void)
     RUN_TEST(test_print_into_a_full_ring_waits_for_a_completion);
     RUN_TEST(test_wraparound_keeps_every_byte_in_order);
     RUN_TEST(test_no_reader_for_a_second_discards_output_until_an_out_packet);
+    RUN_TEST(test_dropped_counts_every_print_lost_to_a_missing_reader);
     RUN_TEST(test_print_longer_than_the_ring_is_dropped);
     RUN_TEST(test_reset_mid_transfer_starts_the_ring_over);
     RUN_TEST(test_set_line_coding_in_the_in_direction_keeps_the_coding);
