@@ -310,11 +310,6 @@ record_control(const struct setup *setup, byte *buffer, int length)
     return cdcacm_control(setup, buffer, length);
 }
 
-static void
-on_reset(void)
-{
-}
-
 static int receive_calls;
 static int receive_length;
 static byte receive_data[PACKET_SIZE];
@@ -340,7 +335,7 @@ setUp(void)
     receive_calls = 0;
 
     usb_initialize();
-    cdcacm_register(on_reset, on_receive);
+    cdcacm_register(on_receive);
     cdcacm_control = control_transfer_cbfn;
     control_transfer_cbfn = record_control;
     host_reset();
