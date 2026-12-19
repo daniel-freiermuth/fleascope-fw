@@ -333,11 +333,14 @@ handle_standard_request(int endpoint, const struct setup *setup, uint16 length)
         assert(! length);
         // if we're recovering from an error...
         if (setup->requesttype == 0x02 && ! value) {
+            // wIndex is the host's: only an endpoint this device has, and
+            // never EP0, whose toggles the control transfer itself owns
             endpoint2 = TF_LITTLE(setup->index) & 0x0f;
-            assert(endpoint2);
-            // clear the data toggle
-            endpoints[endpoint2].toggle[0] = 0;
-            endpoints[endpoint2].toggle[1] = 0;
+            if (endpoint2 && endpoint2 < ENDPOINTS) {
+                // clear the data toggle
+                endpoints[endpoint2].toggle[0] = 0;
+                endpoints[endpoint2].toggle[1] = 0;
+            }
         } else {
             assert(0);
         }
