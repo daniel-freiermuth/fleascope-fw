@@ -46,7 +46,6 @@ scope_isr(void);
 bool wave(WaveShape shape, int hz);
 void wave_off(void);
 void scope_initialize(void);
-void configure_pmd_once(void);
 void reset_buffers(void);
 uint get_current(void);
 void set_current_rebasable(bool rebasable);

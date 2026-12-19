@@ -21,6 +21,10 @@ All notable changes to the firmware are documented here.
   by DMA from Timer 5 (DMA channels 6 and 7), so none is missed or placed late while the ADC
   copy interrupt runs; the trigger is the first matching recorded sample around the
   timestamp, exact to the sample.
+- **Unused peripheral modules are powered down at boot** (PMD: CAN, I2C, SPI, UARTs, PWM,
+  unused timers, output compares and op-amps, ...); before, they stayed powered until the
+  first `scope`, `stream` or `digital_stream`. Only the power draw before the first capture
+  changes.
 - **`scope ~` (auto) times out after 200 ms** of core-timer time, instead of after 1,000,000
   polls of the trigger condition.
 - **`wave` refuses out-of-range frequencies with `bad frequency`** and leaves the running
