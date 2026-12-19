@@ -1,20 +1,7 @@
 // *** pin.h **********************************************************
 
-// assigned pins
-
-enum pin_assignment {  // XXX -- should we allow skeleton to extend this?
-    pin_assignment_heartbeat,
-    pin_assignment_safemode,
-    pin_assignment_max
-};
-
-extern byte pin_assignments[pin_assignment_max];
-    
-
-enum pin_type {  // XXX -- should we allow skeleton to extend this?
-    pin_type_digital_input,
-    pin_type_digital_output
-};
+// the heartbeat LED pin, or PIN_UNASSIGNED
+extern byte pin_heartbeat;
 
 // N.B. pins marked with *** may affect system operation
 enum pin_number {  // skeleton may extend this
@@ -47,20 +34,13 @@ enum pin_number {  // skeleton may extend this
 #define PIN_MAX  255  // do not change; PIN_MAX/PIN_LAST may not exceed 255!!!
 
 
-// this function declares a pin variable!
+// this function makes a pin a digital output, without pull-up
 void
-pin_declare(IN int pin_number, IN int pin_type);
+pin_declare(IN int pin_number);
 
-// this function sets a pin variable!
+// this function sets a digital output pin to value
 void
-pin_set(IN int pin_number, IN int pin_type, IN int32 value);
-
-
-void
-pin_clear(void);
-
-void
-pin_assign(int assign, int pin);
+pin_set(IN int pin_number, IN int32 value);
 
 extern void
 pin_initialize(void);

@@ -145,6 +145,15 @@ All notable changes to the firmware are documented here.
   and safemode slots, so a stale ZigFlea pin assignment left in flash by StickOS no longer
   turns that pin into a digital output at boot. The params layout is unchanged: parameter
   words 7–10 stay reserved.
+- The StickOS pin-variable leftovers in `src/platform/pin.c`/`pin.h`: the safemode pin
+  assignment (nothing has read it since autorun went), `enum pin_assignment` with the
+  `pin_assignments[]` table and `pin_assign()` (the heartbeat pin is now `pin_heartbeat`),
+  `enum pin_type` with the digital-input branches only `pin_clear()` and the safemode slot
+  reached, the `declared[]` bitmap and `pin_clear()` (its reset loop only ran at boot, before
+  any pin was declared; the boot pin mapping it set moves into `pin_initialize()`).
+  `pin_declare()` and `pin_set()` drop their `pin_type` argument. Pin register writes at boot
+  and after are unchanged apart from the stored safemode pin, whose input setup was
+  overwritten by `scope_initialize()`; parameter word 6 is now reserved too.
 
 ### Fixed
 - **Ctrl-C stops a capture when another line came in the same USB packet.** A complete
