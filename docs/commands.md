@@ -117,7 +117,8 @@ Streams the analog input continuously as raw binary until Ctrl-C.
 | `bitwidth` | 1–16 | 16 | Bits per output sample. |
 
 **Reply:** a raw byte stream without header or framing, then the prompt
-after Ctrl-C.
+after Ctrl-C; when the stream overran (below), the line `overrun` comes
+between the byte stream and that prompt.
 
 - The sum of `averaging` 12-bit readings has 12 (1), 13 (2), 14 (3–4) or
   15 (5) significant bits. It is scaled to `bitwidth` bits: shifted right
@@ -137,13 +138,20 @@ gets 1152 kB/s (18 packets per frame). The data rate is
 120 MHz / `ticks` × `bitwidth` / 8 bytes per second, so with `bitwidth` 16 it
 fits that measurement for `ticks` ≥ 209 (574 ksps, 1148 kB/s) and with
 `bitwidth` 8 for `ticks` ≥ 105 (1.14 Msps). `stream 200 1 16` needs 1200 kB/s
-and delivered 1152 kB/s in that measurement, so it loses samples there; a
-host that polls faster may keep up.
-Above what the link carries, the firmware falls behind its sample buffer
-without noticing: samples are overwritten before they are sent, with no
-marker in the stream. Since the data is binary, a host should find the end of
-the stream by the prompt that follows its Ctrl-C, not by scanning for it while
-streaming.
+while that measurement delivered 1152 kB/s, so it overruns there; a host that
+polls faster may keep up.
+Above what the link carries, or when the host stops reading for longer than
+the sample buffer lasts (2560 output samples, 50 ms at the default `ticks`),
+the firmware falls a whole buffer behind. When the host stops reading for a
+second, the firmware gives up on it and drops what it was sending, also at
+slow rates where the buffer lasts longer. Either way, it then stops sending
+instead of sending overwritten or partial data: the bytes the host got until
+then are all valid samples, in order (bits of a last incomplete byte are
+dropped, as above). After the host's Ctrl-C, the line `overrun` and the
+prompt follow. Since the data is binary, a
+host should find the end of the stream by the prompt that follows its Ctrl-C,
+not by scanning for it while streaming; an `overrun` line before that prompt
+tells it the data stopped early, at the last valid sample.
 
 ### `digital_stream 0x<mask> [<us_per_sample> [<samples_per_packet>]]`
 

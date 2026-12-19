@@ -512,6 +512,104 @@ test_stream_samples_pending(void)
 }
 
 static void
+test_stream_overrun(void)
+{
+    // the oldest sample still in the ring is filled - RING; one group further
+    // back has been overwritten
+    TEST_ASSERT_FALSE(stream_overrun(0, 0, RING));
+    TEST_ASSERT_FALSE(stream_overrun(RING - INTERLEAVE, 0, RING));
+    TEST_ASSERT_FALSE(stream_overrun(RING, 0, RING));
+    TEST_ASSERT_TRUE(stream_overrun(RING + INTERLEAVE, 0, RING));
+    TEST_ASSERT_TRUE(stream_overrun(2*RING, 0, RING));
+
+    // counters past INT_MAX and across the unsigned wrap at UINT_MAX
+    TEST_ASSERT_FALSE(stream_overrun(0x80000000u + RING, 0x80000000u, RING));
+    TEST_ASSERT_TRUE(stream_overrun(0x80000000u + RING + INTERLEAVE, 0x80000000u, RING));
+    TEST_ASSERT_FALSE(stream_overrun(RING - 0x10u, 0xfffffff0u, RING));
+    TEST_ASSERT_TRUE(stream_overrun(RING - 0x10u + INTERLEAVE, 0xfffffff0u, RING));
+}
+
+// a fake adc ring and dma isr for stream_read_group: the isr copies one
+// chunk of samples valued 999 into the ring and advances the counter, as
+// scope_isr does
+static short fake_ring[RING];
+static unsigned int fake_filled;
+static bool fake_isr_pending;  // the isr runs right after the next counter read
+
+static void
+fake_isr(void)
+{
+    unsigned int o = fake_filled % RING;
+
+    for (unsigned int i = 0; i < ADC_CHUNK_SAMPLES; i++) {
+        fake_ring[o + i] = 999;
+    }
+    fake_filled += ADC_CHUNK_SAMPLES;
+}
+
+static unsigned int
+fake_get_current(void)
+{
+    unsigned int filled = fake_filled;
+
+    if (fake_isr_pending) {
+        fake_isr_pending = false;
+        fake_isr();
+    }
+    return filled;
+}
+
+// sample s of the stream holds s % 100; the ring holds [filled - RING, filled)
+static void
+fake_stream_start(unsigned int filled)
+{
+    for (unsigned int s = filled - RING; s != filled; s++) {
+        fake_ring[s % RING] = (short)(s % 100);
+    }
+    fake_filled = filled;
+    fake_isr_pending = false;
+}
+
+static void
+test_stream_read_group(void)
+{
+    const unsigned int filled = 3*RING;
+    const unsigned int oldest = filled - RING;
+    int v = -1;
+
+    // the oldest group is intact; only `averaging` samples are summed
+    fake_stream_start(filled);
+    TEST_ASSERT_TRUE(stream_read_group(fake_ring + oldest % RING, 5, oldest, RING, fake_get_current, &v));
+    TEST_ASSERT_EQUAL_INT(0+1+2+3+4, v);
+    TEST_ASSERT_TRUE(stream_read_group(fake_ring + oldest % RING, 2, oldest, RING, fake_get_current, &v));
+    TEST_ASSERT_EQUAL_INT(0+1, v);
+
+    // the isr overwrites the group right after the counter is read: the
+    // counter must be read after the group, so the samples read are the
+    // original ones (reading it first would sum the overwritten 999s)
+    fake_stream_start(filled);
+    fake_isr_pending = true;
+    TEST_ASSERT_TRUE(stream_read_group(fake_ring + oldest % RING, 5, oldest, RING, fake_get_current, &v));
+    TEST_ASSERT_EQUAL_INT(0+1+2+3+4, v);
+
+    // the isr overwrote the group before the counter read (during or before
+    // the group read): reported
+    fake_stream_start(filled);
+    fake_isr();
+    TEST_ASSERT_FALSE(stream_read_group(fake_ring + oldest % RING, 5, oldest, RING, fake_get_current, &v));
+
+    // ... while the next chunk's oldest group is still intact
+    TEST_ASSERT_TRUE(stream_read_group(fake_ring + (oldest + ADC_CHUNK_SAMPLES) % RING, 5,
+                                       oldest + ADC_CHUNK_SAMPLES, RING, fake_get_current, &v));
+    TEST_ASSERT_EQUAL_INT((int)(5*((oldest + ADC_CHUNK_SAMPLES) % 100) + 0+1+2+3+4), v);
+
+    // one group older than the ring holds
+    fake_stream_start(filled);
+    TEST_ASSERT_FALSE(stream_read_group(fake_ring + (oldest - INTERLEAVE) % RING, 5,
+                                        oldest - INTERLEAVE, RING, fake_get_current, &v));
+}
+
+static void
 test_stream_bits_per_sample(void)
 {
     TEST_ASSERT_EQUAL_UINT(12, stream_bits_per_sample(1));
@@ -667,6 +765,8 @@ main(void)
     RUN_TEST(test_ds_pack_bit_order);
     RUN_TEST(test_ds_pad_packet);
     RUN_TEST(test_stream_samples_pending);
+    RUN_TEST(test_stream_overrun);
+    RUN_TEST(test_stream_read_group);
     RUN_TEST(test_stream_bits_per_sample);
     RUN_TEST(test_stream_scale_sample);
     RUN_TEST(test_stream_scale_sample_saturates);
