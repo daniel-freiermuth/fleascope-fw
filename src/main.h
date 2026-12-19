@@ -48,8 +48,6 @@ typedef unsigned int uint;
 
 #define vsnprintf  myvsnprintf
 #define snprintf  mysnprintf
-#define sprintf  mysprintf
-#define vsprintf  myvsprintf
 #define printf  myprintf
 
 #include <stdarg.h>
