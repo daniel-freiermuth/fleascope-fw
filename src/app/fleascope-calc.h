@@ -236,6 +236,37 @@ stream_samples_pending(unsigned int filled, unsigned int sent)
     return (int)(filled - sent) > 0;
 }
 
+// True when the stream has fallen more than a ring behind the DMA: the slot
+// of sample `sent` in the ring of `length` samples holds sample sent+length
+// once the DMA sample counter `filled` has passed it, so what is there now is
+// not sample `sent`.  filled - sent == length is the oldest sample still in
+// the ring.  Wrap-safe for filled at or past sent, like
+// stream_samples_pending.
+static inline int
+stream_overrun(unsigned int filled, unsigned int sent, unsigned int length)
+{
+    return filled - sent > length;
+}
+
+// One output sample's read: sums the first `averaging` adc samples of the
+// group at ring position `sent` (group points at its slot) into *v, then
+// reads the DMA sample counter with filled() and returns false if the DMA
+// lapped the group (stream_overrun).  The counter is read after the group,
+// and the dma isr copies whole groups before advancing it, so a lap before or
+// during the read is caught; *v is only valid when this returns true.
+static inline int
+stream_read_group(const short *group, unsigned int averaging, unsigned int sent,
+                  unsigned int length, unsigned int (*filled)(void), int *v)
+{
+    int sum = group[0];
+
+    for (unsigned int i = 1; i < averaging; i++) {
+        sum += group[i];
+    }
+    *v = sum;
+    return ! stream_overrun(filled(), sent, length);
+}
+
 // Bits needed to hold the sum of `averaging` 12-bit ADC samples.
 static inline unsigned int
 stream_bits_per_sample(unsigned int averaging)
