@@ -401,12 +401,6 @@ main_ctrlc_cbfn(void)
     stop();
 }
 
-// called by the cdcacm transport when the USB device is reset
-static void
-main_reset_cbfn(void)
-{
-}
-
 // waits for command lines and runs them
 void
 main_run(void)
@@ -449,5 +443,5 @@ void
 main_initialize(void)
 {
     terminal_register(main_command_cbfn, main_ctrlc_cbfn);
-    cdcacm_register(main_reset_cbfn, terminal_receive);
+    cdcacm_register(terminal_receive);
 }

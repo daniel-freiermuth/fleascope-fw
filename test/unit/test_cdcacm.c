@@ -161,11 +161,6 @@ delay(int32 ms)
     (void)ms;
 }
 
-static void
-on_reset(void)
-{
-}
-
 static bool
 on_receive(byte *buffer, int length)
 {
@@ -236,7 +231,7 @@ setUp(void)
     ms_per_unmask = 1;
     msecs = 0;
 
-    cdcacm_register(on_reset, on_receive);
+    cdcacm_register(on_receive);
     bus_reset();
     out_packet();  // a host is listening: clears discard left by an earlier test
 }

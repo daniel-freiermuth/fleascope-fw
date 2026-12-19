@@ -226,9 +226,8 @@ terminal_receive(byte *buffer, int length)
 }
 
 void
-cdcacm_register(cdcacm_reset_cbfn reset_cbfn, cdcacm_receive_cbfn receive)
+cdcacm_register(cdcacm_receive_cbfn receive)
 {
-    (void)reset_cbfn;
     (void)receive;
 }
 

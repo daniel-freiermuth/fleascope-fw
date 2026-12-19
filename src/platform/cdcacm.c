@@ -147,7 +147,6 @@ static const byte cdcacm_string_descriptor[] = {
 
 bool cdcacm_active;
 
-static cdcacm_reset_cbfn reset_cbfn;
 static cdcacm_receive_cbfn receive_cbfn;
 
 static byte tx[CDCACM_PACKET_SIZE];  // packet from host
@@ -449,9 +448,6 @@ cdcacm_reset(void)
 
     // start the tx ball rolling
     usb_device_enqueue(bulk_out_ep, 0, tx, sizeof(tx));
-
-    assert(reset_cbfn);
-    reset_cbfn();
 }
 
 #if SODEBUG
@@ -475,7 +471,7 @@ check(const byte *descriptor, int length)
 // this function is called by upper level code to register callback
 // functions.
 void
-cdcacm_register(cdcacm_reset_cbfn reset, cdcacm_receive_cbfn receive)
+cdcacm_register(cdcacm_receive_cbfn receive)
 {
     int i;
 
@@ -483,7 +479,6 @@ cdcacm_register(cdcacm_reset_cbfn reset, cdcacm_receive_cbfn receive)
         rx_length[i] = 0;
     }
 
-    reset_cbfn = reset;
     receive_cbfn = receive;
 
     usb_register(cdcacm_reset, cdcacm_control_transfer, cdcacm_bulk_transfer);
