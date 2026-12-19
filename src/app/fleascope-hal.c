@@ -217,8 +217,8 @@ void stamp_stop(void)
 static void
 declare_indicator_pins(void)
 {
-    pin_declare(PIN_E2, pin_type_digital_output);
-    pin_declare(PIN_E3, pin_type_digital_output);
+    pin_declare(PIN_E2);
+    pin_declare(PIN_E3);
 }
 
 // one-time peripheral module disable (PMD) configuration
@@ -556,12 +556,12 @@ wave(WaveShape shape, int hz)
 
 void set_capturing_pin(bool capturing)
 {
-    pin_set(PIN_E2, pin_type_digital_output, capturing);
+    pin_set(PIN_E2, capturing);
 }
 
 void set_waiting_pin(bool waiting)
 {
-    pin_set(PIN_E3, pin_type_digital_output, waiting);
+    pin_set(PIN_E3, waiting);
 }
 
 // Arm run_stop, then ack the capture's command line and discard host input

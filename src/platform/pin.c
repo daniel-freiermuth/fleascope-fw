@@ -3,12 +3,8 @@
 
 #include "main.h"
 
-byte pin_assignments[pin_assignment_max] = {
-    // set our default pin assignments
-    PIN_E1, PIN_S1,
-};
-
-static byte declared[(PIN_UNASSIGNED+7)/8];
+// the heartbeat LED pin; PIN_E1 unless overridden in flash
+byte pin_heartbeat = PIN_E1;
 
 // the PIC32 port and bit of each pin
 static const struct pin_port_bit {
@@ -40,98 +36,9 @@ pin_port(IN int pin_number, uint32 *offset)
     return pin_port_bits[pin_number].port;
 }
 
-static
+// this function makes a pin a digital output, without pull-up
 void
-pin_declare_internal(IN int pin_number, IN int pin_type, IN bool user)
-{
-    uint32 offset;
-
-    assert(pin_number != PIN_UNASSIGNED);
-    assert(pin_type == pin_type_digital_input || pin_type == pin_type_digital_output);
-    if (user) {
-        declared[pin_number/8] |= 1 << (pin_number%8);
-    }
-
-    // N.B. the general-purpose header pins a1-a8 (ports E and G) get no pull-up as digital
-    //      inputs: they are user-facing, and a 7-22 kOhm pull-up biases circuits wired to them,
-    //      as it did on the port B inputs (bug #3, I2C). Their pull-ups were first removed in
-    //      2.27e because they upset the shared ADC scan of a1-a8, which no longer exists.
-
-    // configure the PIC32 pin for the requested function
-    switch (pin_port(pin_number, &offset)) {
-        case 'A':
-            CNPUACLR = 1 << offset;
-            if (pin_type == pin_type_digital_input) {
-                ANSELACLR = 1 << offset;
-                CNPUASET = 1 << offset;
-                TRISASET = 1 << offset;
-            } else {
-                // output
-                ANSELACLR = 1 << offset;
-                TRISACLR = 1 << offset;
-            }
-            break;
-        case 'B':
-            CNPUBCLR = 1 << offset;
-            if (pin_type == pin_type_digital_input) {
-                ANSELBCLR = 1 << offset;
-                CNPUBSET = 1 << offset;
-                TRISBSET = 1 << offset;
-            } else {
-                // output
-                ANSELBCLR = 1 << offset;
-                TRISBCLR = 1 << offset;
-            }
-            break;
-        case 'C':
-            CNPUCCLR = 1 << offset;
-            if (pin_type == pin_type_digital_input) {
-                ANSELCCLR = 1 << offset;
-                CNPUCSET = 1 << offset;
-                TRISCSET = 1 << offset;
-            } else {
-                // output
-                ANSELCCLR = 1 << offset;
-                TRISCCLR = 1 << offset;
-            }
-            break;
-        case 'E':
-            CNPUECLR = 1 << offset;
-            if (pin_type == pin_type_digital_input) {
-                ANSELECLR = 1 << offset;
-                TRISESET = 1 << offset;
-            } else {
-                // output
-                ANSELECLR = 1 << offset;
-                TRISECLR = 1 << offset;
-            }
-            break;
-        case 'G':
-            CNPUGCLR = 1 << offset;
-            if (pin_type == pin_type_digital_input) {
-                ANSELGCLR = 1 << offset;
-                TRISGSET = 1 << offset;
-            } else {
-                // output
-                ANSELGCLR = 1 << offset;
-                TRISGCLR = 1 << offset;
-            }
-            break;
-        default:
-            break;
-    }
-}
-
-// this function declares a ram, flash, or pin variable!
-void
-pin_declare(IN int pin_number, IN int pin_type)
-{
-    pin_declare_internal(pin_number, pin_type, true);
-}
-
-// this function sets a pin variable!
-void
-pin_set(IN int pin_number, IN int pin_type, IN int32 value)
+pin_declare(IN int pin_number)
 {
     uint32 offset;
 
@@ -139,8 +46,46 @@ pin_set(IN int pin_number, IN int pin_type, IN int32 value)
         return;
     }
 
-    (void)pin_type;  // only checked by assert()
-    assert(pin_type == pin_type_digital_input || pin_type == pin_type_digital_output);
+    switch (pin_port(pin_number, &offset)) {
+        case 'A':
+            CNPUACLR = 1 << offset;
+            ANSELACLR = 1 << offset;
+            TRISACLR = 1 << offset;
+            break;
+        case 'B':
+            CNPUBCLR = 1 << offset;
+            ANSELBCLR = 1 << offset;
+            TRISBCLR = 1 << offset;
+            break;
+        case 'C':
+            CNPUCCLR = 1 << offset;
+            ANSELCCLR = 1 << offset;
+            TRISCCLR = 1 << offset;
+            break;
+        case 'E':
+            CNPUECLR = 1 << offset;
+            ANSELECLR = 1 << offset;
+            TRISECLR = 1 << offset;
+            break;
+        case 'G':
+            CNPUGCLR = 1 << offset;
+            ANSELGCLR = 1 << offset;
+            TRISGCLR = 1 << offset;
+            break;
+        default:
+            break;
+    }
+}
+
+// this function sets a digital output pin to value
+void
+pin_set(IN int pin_number, IN int32 value)
+{
+    uint32 offset;
+
+    if (pin_number == PIN_UNASSIGNED) {
+        return;
+    }
 
     // set the PIC32 pin to value
     switch (pin_port(pin_number, &offset)) {
@@ -166,7 +111,6 @@ pin_set(IN int pin_number, IN int pin_type, IN int32 value)
             }
             break;
         case 'E':
-            assert(pin_type == pin_type_digital_output);
             if (value) {
                 LATESET = 1 << offset;
             } else {
@@ -174,7 +118,6 @@ pin_set(IN int pin_number, IN int pin_type, IN int32 value)
             }
             break;
         case 'G':
-            assert(pin_type == pin_type_digital_output);
             if (value) {
                 LATGSET = 1 << offset;
             } else {
@@ -186,11 +129,13 @@ pin_set(IN int pin_number, IN int pin_type, IN int32 value)
     }
 }
 
-
-void
-pin_clear(void)
+extern void
+pin_initialize(void)
 {
-    int i;
+    int32 pin;
+
+    cassert(PIN_LAST <= PIN_MAX);
+    cassert(LENGTHOF(pin_port_bits) == PIN_UNASSIGNED);
 
     // the pin mapping the removed I2C and QSPI drivers restored here; kept so
     // boot leaves the pins as before (revisit on hardware). Not OC2/OC4 to
@@ -201,65 +146,22 @@ pin_clear(void)
     SDI2R = 1;  // RB5 -> SDI2
     SS2R = 3;  // RB10 -> SS2
 
-    // reset all explicitly declared pins to digital input
-    for (i = 0; i < PIN_UNASSIGNED; i++) {
-        if (declared[i/8] & (1 << (i%8))) {
-            pin_declare_internal(i, pin_type_digital_input, false);
-        }
-    }
-}
-
-void
-pin_assign(int assign, int pin)
-{
-    assert(assign < pin_assignment_max);
-    assert(pin < PIN_LAST);
-
-// SODEBUG: GCC warns about the assert-failed path, where led_line() returns to a debugger
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Warray-bounds"
-#ifndef __clang__
-#pragma GCC diagnostic ignored "-Wstringop-overflow"
-#endif
-    pin_assignments[assign] = (byte)pin;
-#pragma GCC diagnostic pop
-
-    if (pin < PIN_UNASSIGNED) {
-        if (assign == pin_assignment_safemode) {
-            pin_declare_internal(pin, pin_type_digital_input, false);
-        } else {
-            pin_declare_internal(pin, pin_type_digital_output, false);
-        }
-    }
-}
-
-extern void
-pin_initialize(void)
-{
-    int i;
-    int32 pin;
-
-    cassert(PIN_LAST <= PIN_MAX);
-    cassert(LENGTHOF(pin_port_bits) == PIN_UNASSIGNED);
-
-    // reset declared pins and the boot pin mapping
-    pin_clear();
-    
-    // N.B. ports ABC setup in fleascope-hal.c; ports EG (a1-a8: inputs without pull-ups, see
-    //      pin_declare_internal()) here
+    // N.B. ports ABC setup in fleascope-hal.c; ports EG (a1-a8) here, as digital inputs
+    //      without pull-ups: they are user-facing, and a 7-22 kOhm pull-up biases circuits
+    //      wired to them, as it did on the port B inputs (bug #3, I2C). Their pull-ups were
+    //      first removed in 2.27e because they upset the shared ADC scan of a1-a8, which no
+    //      longer exists.
     TRISE = 0xffff;
     ANSELE = 0x0000;
 
     TRISG = 0xffff;
     ANSELG = 0x0000;
 
-    // load up our pin assignments
-    for (i = 0; i < pin_assignment_max; i++) {
-        pin = params_get(PARAM_ASSIGNMENTS_BEGIN+i);
-        if (pin >= 0 && pin < PIN_LAST) {
-            pin_assignments[i] = (byte)pin;
-        }
-        pin_assign(i, pin_assignments[i]);
+    // load the heartbeat pin from flash (parameter word 6, once the safemode pin, is reserved)
+    pin = params_get(PARAM_ASSIGNMENTS_BEGIN);
+    if (pin >= 0 && pin < PIN_LAST) {
+        pin_heartbeat = (byte)pin;
     }
+    pin_declare(pin_heartbeat);
 }
 

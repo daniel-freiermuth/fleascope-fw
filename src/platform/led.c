@@ -18,7 +18,7 @@ static
 void
 led_set(int on)
 {
-    pin_set(pin_assignments[pin_assignment_heartbeat], pin_type_digital_output, on);
+    pin_set(pin_heartbeat, on);
 }
 
 void
@@ -98,7 +98,7 @@ led_hex(uint32 hex)
 void
 led_initialize(void)
 {
-    pin_assign(pin_assignment_heartbeat, pin_assignments[pin_assignment_heartbeat]);
-    pin_set(pin_assignments[pin_assignment_heartbeat], pin_type_digital_output, true);
+    pin_declare(pin_heartbeat);
+    pin_set(pin_heartbeat, true);
 }
 

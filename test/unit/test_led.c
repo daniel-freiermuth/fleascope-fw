@@ -37,7 +37,7 @@ void
 led_initialize(void);
 
 bool debugger_attached;
-byte pin_assignments[pin_assignment_max];
+byte pin_heartbeat;
 
 #include "../../src/platform/led.c"
 
@@ -59,18 +59,16 @@ splx(int level_in)
 }
 
 void
-pin_set(IN int pin_number, IN int pin_type, IN int32 value)
+pin_set(IN int pin_number, IN int32 value)
 {
     (void)pin_number;
-    (void)pin_type;
     (void)value;
 }
 
 void
-pin_assign(int assign, int pin)
+pin_declare(IN int pin_number)
 {
-    (void)assign;
-    (void)pin;
+    (void)pin_number;
 }
 
 void
