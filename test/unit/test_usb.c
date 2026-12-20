@@ -4,16 +4,20 @@
 // splitting a data stage into packets, truncating it to wLength, ending it
 // with a zero-length packet (0b2bb72), OUT data stages, SET_ADDRESS timing,
 // data toggles, SET_CONFIGURATION, bus reset, the hostname and serial
-// number patched into the '@' and '#' string descriptor templates, and
-// class and vendor data stages kept inside EP0's data_buffer whatever
-// wLength the host sends; and the byte count of a bulk OUT packet that
-// usb_isr() hands to cdcacm.
+// number patched into the '@' and '#' string descriptor templates, class
+// and vendor data stages kept inside EP0's data_buffer whatever wLength the
+// host sends, and the STALL of a standard request the device does not
+// support; and the byte count of a bulk OUT packet that usb_isr() hands to
+// cdcacm.
 //
 // usb.c is compiled into this test with the USB controller simulated. The
 // test plays the controller and the host: a token uses the buffer descriptor
 // the controller's own ping-pong pointer selects, must find it armed (OWN)
 // by the driver, writes back the byte count and PID like the controller and
-// runs usb_isr() once. An IN token on an unarmed descriptor is a NAK. The
+// runs usb_isr() once. An IN token on an unarmed descriptor is a NAK; a
+// token on an armed descriptor with BSTALL is a STALL, which leaves the
+// descriptor as it was, sets EP0's EPSTALL and interrupts with STALLIF,
+// except a SETUP, which the controller takes into it like any other. The
 // real cdcacm.c (from the host library) registers the descriptors and the
 // class callbacks, so the replies are the ones the firmware sends.
 //
@@ -48,15 +52,18 @@
 #define _U1IR_URSTIF_MASK        0x00000001
 #define _U1IR_TRNIF_MASK         0x00000008
 #define _U1IR_IDLEIF_MASK        0x00000010
+#define _U1IR_STALLIF_MASK       0x00000080
 #define _U1IE_URSTIE_MASK        0x00000001
 #define _U1IE_TRNIE_MASK         0x00000008
 #define _U1IE_IDLEIE_MASK        0x00000010
+#define _U1IE_STALLIE_MASK       0x00000080
 #define _U1STAT_PPBI_MASK        0x00000004
 #define _U1STAT_DIR_MASK         0x00000008
 #define _U1CON_USBEN_MASK        0x00000001
 #define _U1CON_PPBRST_MASK       0x00000002
 #define _U1CON_TOKBUSY_MASK      0x00000020
 #define _U1EP0_EPHSHK_MASK       0x00000001
+#define _U1EP0_EPSTALL_MASK      0x00000002
 #define _U1EP0_EPTXEN_MASK       0x00000004
 #define _U1EP0_EPRXEN_MASK       0x00000008
 #define _U1EP0_EPCONDIS_MASK     0x00000010
@@ -131,6 +138,25 @@ armed(int endpoint, int tx)
     return current_bd(endpoint, tx)->flags & BD_FLAGS_OWN;
 }
 
+static bool
+stalled(int endpoint, int tx)
+{
+    return armed(endpoint, tx) && (current_bd(endpoint, tx)->flags & BD_FLAGS_STALL);
+}
+
+// a token found its descriptor stalled: the controller answers STALL,
+// leaves the descriptor armed as it was, and interrupts
+static void
+stall(int endpoint, int tx)
+{
+    TEST_ASSERT_TRUE_MESSAGE(stalled(endpoint, tx), tx ? "IN token not STALLed" : "OUT token not STALLed");
+    U1EP0 |= _U1EP0_EPSTALL_MASK;
+    U1IR = _U1IR_STALLIF_MASK;
+    usb_isr();
+    TEST_ASSERT_FALSE_MESSAGE(U1EP0 & _U1EP0_EPSTALL_MASK, "EP0 stall status not cleared");
+    TEST_ASSERT_TRUE_MESSAGE(stalled(endpoint, tx), "stall ended before the next SETUP");
+}
+
 // the token on the current descriptor completed: write it back and interrupt
 static void
 complete(int endpoint, int tx, int pid, int bc)
@@ -158,6 +184,7 @@ host_in(int endpoint, struct packet *packet)
     volatile struct bdt *bd;
 
     TEST_ASSERT_TRUE_MESSAGE(armed(endpoint, 1), "IN token NAKed");
+    TEST_ASSERT_FALSE_MESSAGE(stalled(endpoint, 1), "IN token STALLed");
     bd = current_bd(endpoint, 1);
     packet->length = BD_FLAGS_BC_DEC(bd->flags);
     packet->data1 = bd->flags & BD_FLAGS_DATA;
@@ -176,6 +203,7 @@ host_out(int endpoint, const byte *bytes, int length)
     bool data1;
 
     TEST_ASSERT_TRUE_MESSAGE(armed(endpoint, 0), "OUT token NAKed");
+    TEST_ASSERT_FALSE_MESSAGE(stalled(endpoint, 0), "OUT token STALLed");
     bd = current_bd(endpoint, 0);
     TEST_ASSERT_LESS_OR_EQUAL_INT(BD_FLAGS_BC_DEC(bd->flags), length);
     data1 = bd->flags & BD_FLAGS_DATA;
@@ -202,18 +230,37 @@ host_out_overlong(int endpoint, const byte *bytes, int length)
     complete(endpoint, 0, TOKEN_OUT, length);
 }
 
-// EP0 is armed for the next SETUP: 8 bytes into setup_buffer, DATA0
+// EP0's OUT descriptor takes the next SETUP: 8 bytes into setup_buffer, DATA0
 static void
-assert_setup_armed(void)
+assert_setup_descriptor(void)
 {
     volatile struct bdt *bd;
 
     TEST_ASSERT_TRUE_MESSAGE(armed(0, 0), "no SETUP armed");
-    TEST_ASSERT_FALSE_MESSAGE(armed(0, 1), "IN armed while waiting for a SETUP");
     bd = current_bd(0, 0);
     TEST_ASSERT_EQUAL_INT(SETUP_SIZE, BD_FLAGS_BC_DEC(bd->flags));
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, bd->flags & BD_FLAGS_DATA, "SETUP not armed with DATA0");
     TEST_ASSERT_EQUAL_PTR(&setup_buffer, bd->buffer);
+}
+
+// EP0 is armed for the next SETUP, and for nothing else
+static void
+assert_setup_armed(void)
+{
+    assert_setup_descriptor();
+    TEST_ASSERT_FALSE_MESSAGE(stalled(0, 0), "SETUP armed stalled");
+    TEST_ASSERT_FALSE_MESSAGE(armed(0, 1), "IN armed while waiting for a SETUP");
+}
+
+// EP0 rejected the request (a Request Error): the data or status stage the
+// host tries next is STALLed, in either direction, and the next SETUP is
+// taken
+static void
+assert_ep0_stalled(void)
+{
+    assert_setup_descriptor();
+    TEST_ASSERT_TRUE_MESSAGE(stalled(0, 0), "OUT not STALLed");
+    TEST_ASSERT_TRUE_MESSAGE(stalled(0, 1), "IN not STALLed");
 }
 
 static void
@@ -221,7 +268,11 @@ host_setup(byte requesttype, byte request, uint16 value, uint16 index, uint16 le
 {
     struct setup setup = { requesttype, request, value, index, length };
 
-    assert_setup_armed();
+    if (stalled(0, 0)) {
+        assert_ep0_stalled();
+    } else {
+        assert_setup_armed();
+    }
     memcpy(current_bd(0, 0)->buffer, &setup, sizeof(setup));
     U1CON |= _U1CON_TOKBUSY_MASK;  // the controller stops processing tokens after a SETUP
     complete(0, 0, TOKEN_SETUP, SETUP_SIZE);
@@ -1010,7 +1061,8 @@ test_clear_endpoint_halt_resets_the_endpoints_toggles(void)
 }
 
 // wIndex comes from the host: an endpoint number past the device's table
-// (4..15, IN or OUT) must not be written through, in any build
+// (4..15, IN or OUT) must not be written through, in any build, and is a
+// Request Error
 static void
 test_clear_endpoint_halt_of_an_endpoint_past_the_table_writes_nothing(void)
 {
@@ -1027,8 +1079,9 @@ test_clear_endpoint_halt_of_an_endpoint_past_the_table_writes_nothing(void)
 
     for (int i = 0; i < (int)LENGTHOF(indexes); i++) {
         host_setup(0x02, REQUEST_CLEAR_FEATURE, 0 /*ENDPOINT_HALT*/, indexes[i], 0);
-        status_stage_in();
-        TEST_ASSERT_TRUE(status_data1);
+        // a Request Error (USB 2.0 9.4.1): the status stage is STALLed
+        assert_ep0_stalled();
+        stall(0, 1);
         // EP0's own state moves with every transfer; the others stay put
         TEST_ASSERT_EQUAL_MEMORY(before+1, endpoints+1, sizeof(before)-sizeof(before[0]));
     }
@@ -1052,6 +1105,122 @@ test_clear_endpoint_halt_of_ep0_keeps_the_control_toggles(void)
 
     get_descriptor(DEVICE_DESCRIPTOR, 0, 8);
     TEST_ASSERT_EQUAL_INT(8, nreply);
+}
+
+// ---- Request Errors (USB 2.0 9.2.7): the device STALLs a standard request
+// it does not support, instead of acknowledging it, and takes the next one
+
+#define REQUEST_SET_FEATURE    0x03
+#define REQUEST_SET_DESCRIPTOR 0x07
+#define REQUEST_GET_INTERFACE  0x0a
+#define REQUEST_SET_INTERFACE  0x0b
+#define REQUEST_SYNCH_FRAME    0x0c
+
+static const struct setup rejected[] = {
+    // no data stage: the IN status stage is STALLed
+    { 0x00, REQUEST_SET_FEATURE, 1 /*DEVICE_REMOTE_WAKEUP*/, 0, 0 },
+    { 0x02, REQUEST_SET_FEATURE, 0 /*ENDPOINT_HALT*/, 0x81, 0 },
+    { 0x01, REQUEST_SET_INTERFACE, 0, 0, 0 },
+    { 0x00, REQUEST_CLEAR_FEATURE, 1 /*DEVICE_REMOTE_WAKEUP*/, 0, 0 },
+    { 0x01, REQUEST_CLEAR_FEATURE, 0, 0, 0 },
+    { 0x02, REQUEST_CLEAR_FEATURE, 1 /*not ENDPOINT_HALT*/, 0x81, 0 },
+    { 0x00, REQUEST_SET_CONFIGURATION, 2, 0, 0 },
+    { 0x00, 0x02 /*reserved*/, 0, 0, 0 },
+    // an IN data stage: its first IN token is STALLed
+    { 0x80, 0x0d /*unknown*/, 0, 0, 4 },
+    { 0x80, REQUEST_GET_DESCRIPTOR, 6 << 8 /*DEVICE_QUALIFIER*/, 0, 10 },
+    { 0x80, REQUEST_GET_DESCRIPTOR, 7 << 8 /*OTHER_SPEED_CONFIGURATION*/, 0, 9 },
+    { 0x80, REQUEST_GET_DESCRIPTOR, 10 << 8 /*DEBUG, lsusb -v*/, 0, 4 },
+    { 0x80, REQUEST_GET_DESCRIPTOR, STRING_DESCRIPTOR << 8 | 4 /*one past the last*/, 0, 255 },
+    { 0x80, REQUEST_GET_DESCRIPTOR, STRING_DESCRIPTOR << 8 | 0xee, 0, 255 },
+    { 0x81, REQUEST_GET_INTERFACE, 0, 0, 1 },
+    { 0x82, REQUEST_SYNCH_FRAME, 0, 0x81, 2 },
+    // an OUT data stage: its first OUT token is STALLed
+    { 0x00, REQUEST_SET_DESCRIPTOR, DEVICE_DESCRIPTOR << 8, 0, 18 },
+    { 0x02, REQUEST_CLEAR_FEATURE, 0 /*ENDPOINT_HALT*/, 0x81, 2 },
+};
+
+// every rejected request is STALLed in the direction of its next stage, and
+// EP0 then answers GET_DESCRIPTOR in full, with its usual toggles
+static void
+test_unsupported_standard_requests_are_stalled(void)
+{
+    const struct setup *s;
+
+    for (int i = 0; i < (int)LENGTHOF(rejected); i++) {
+        s = &rejected[i];
+        host_setup(s->requesttype, s->request, s->value, s->index, s->length);
+        assert_ep0_stalled();
+        stall(0, ! s->length || (s->requesttype & 0x80));
+        // a host that retries the stage gets the STALL again
+        stall(0, ! s->length || (s->requesttype & 0x80));
+
+        get_descriptor(DEVICE_DESCRIPTOR, 0, 18);
+        TEST_ASSERT_EQUAL_INT(18, nreply);
+        TEST_ASSERT_EQUAL_MEMORY(device_descriptor, reply, 18);
+        TEST_ASSERT_TRUE(packets[0].data1);
+        TEST_ASSERT_TRUE(status_data1);
+    }
+}
+
+// a SETUP right after a rejected one, before any token of its stages, is
+// taken, and a request with no data stage then completes normally
+static void
+test_setup_right_after_a_rejection_is_taken(void)
+{
+    host_setup(0x00, REQUEST_SET_FEATURE, 1 /*DEVICE_REMOTE_WAKEUP*/, 0, 0);
+    assert_ep0_stalled();
+
+    host_setup(0x00, REQUEST_SET_ADDRESS, 23, 0, 0);
+    status_stage_in();
+    TEST_ASSERT_TRUE(status_data1);
+    TEST_ASSERT_EQUAL_UINT32(23, U1ADDR);
+}
+
+// SET_CONFIGURATION(0) returns the device to the address state: cdcacm is
+// detached, and the request is acknowledged; SET_CONFIGURATION(1) attaches
+// it again
+static void
+test_set_configuration_0_detaches_cdcacm(void)
+{
+    static const byte command[1] = { '\r' };
+    uint32 count;
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+    host_out(bulk_out_ep, command, sizeof(command));
+    TEST_ASSERT_TRUE(cdcacm_attached);
+    TEST_ASSERT_TRUE(cdcacm_active);
+    count = cdcacm_attached_count;
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 0, 0, 0);
+    status_stage_in();
+    TEST_ASSERT_TRUE(status_data1);
+    TEST_ASSERT_FALSE(cdcacm_attached);
+    TEST_ASSERT_FALSE(cdcacm_active);
+    TEST_ASSERT_EQUAL_UINT32(count, cdcacm_attached_count);
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+    TEST_ASSERT_TRUE(cdcacm_attached);
+    TEST_ASSERT_EQUAL_UINT32(count+1, cdcacm_attached_count);
+}
+
+// SET_CONFIGURATION of a configuration the device does not have is STALLed
+// and leaves cdcacm attached as it was
+static void
+test_set_configuration_of_an_unknown_configuration_keeps_cdcacm(void)
+{
+    uint32 count;
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+    count = cdcacm_attached_count;
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 2, 0, 0);
+    stall(0, 1);
+    TEST_ASSERT_TRUE(cdcacm_attached);
+    TEST_ASSERT_EQUAL_UINT32(count, cdcacm_attached_count);
 }
 
 int
@@ -1089,5 +1258,9 @@ main(void)
     RUN_TEST(test_clear_endpoint_halt_resets_the_endpoints_toggles);
     RUN_TEST(test_clear_endpoint_halt_of_an_endpoint_past_the_table_writes_nothing);
     RUN_TEST(test_clear_endpoint_halt_of_ep0_keeps_the_control_toggles);
+    RUN_TEST(test_unsupported_standard_requests_are_stalled);
+    RUN_TEST(test_setup_right_after_a_rejection_is_taken);
+    RUN_TEST(test_set_configuration_0_detaches_cdcacm);
+    RUN_TEST(test_set_configuration_of_an_unknown_configuration_keeps_cdcacm);
     return UNITY_END();
 }
