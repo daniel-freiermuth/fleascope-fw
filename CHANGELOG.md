@@ -110,6 +110,19 @@ All notable changes to the firmware are documented here.
   bytes from the EP0 buffer. Covered by `test_get_line_coding_without_data_writes_nothing`,
   `test_get_line_coding_longer_than_a_coding_replies_only_the_coding` and
   `test_get_line_coding_shorter_than_a_coding_replies_its_start` in `test/unit/test_usb.c`.
+- **USB: standard requests the device does not support are STALLed (a Request Error) instead
+  of acknowledged.** SET_FEATURE, SET_DESCRIPTOR, GET_INTERFACE, SET_INTERFACE, SYNCH_FRAME,
+  unknown request codes, GET_DESCRIPTOR of a descriptor the device does not have
+  (DEVICE_QUALIFIER, OTHER_SPEED_CONFIGURATION, the DEBUG descriptor `lsusb -v` asks for, a
+  missing string index), SET_CONFIGURATION of a configuration other than 0 or 1, and
+  CLEAR_FEATURE of anything but ENDPOINT_HALT on an endpoint the device has (or with a data
+  stage) got a successful status stage in a release build, with a zero-length packet where an
+  IN data stage was expected, and halted on an `assert` in a `SODEBUG=1` build. EP0 now STALLs
+  the next data or status stage and takes the next SETUP as usual. SET_CONFIGURATION(0) now
+  detaches the console as the host deconfigures the device, instead of attaching it (and
+  halting a `SODEBUG=1` build). Covered by `test_unsupported_standard_requests_are_stalled`,
+  `test_set_configuration_0_detaches_cdcacm` and the other STALL tests in
+  `test/unit/test_usb.c`.
 
 ### Removed
 - The `edit` argument of `terminal_command_ack()` in `src/platform/terminal.c`. It reprinted

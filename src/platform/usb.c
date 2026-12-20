@@ -19,6 +19,7 @@
 #define BD_FLAGS_OWN  0x80
 #define BD_FLAGS_DATA  0x40
 #define BD_FLAGS_DTS  0x08
+#define BD_FLAGS_STALL  0x04  // BSTALL: STALL a token for this bd, which stays armed
 #define BD_FLAGS_TOK_PID_DEC(y)  (((y) & 0x3c) >> 2)
 
 #define MYBDT(endpoint, tx, odd)  (bdts+(endpoint)*4+(tx)*2+(odd))
@@ -157,9 +158,9 @@ usb_device_default(void)
     // parse the configuration descriptor
     parse_configuration(configuration_descriptor, configuration_descriptor_length);
 
-    // enable (also) usb sleep and token done interrupts
+    // enable (also) usb sleep, token done and stall handshake interrupts
     U1IR = 0xff;
-    U1IE |= _U1IE_IDLEIE_MASK|_U1IE_TRNIE_MASK;
+    U1IE |= _U1IE_IDLEIE_MASK|_U1IE_TRNIE_MASK|_U1IE_STALLIE_MASK;
 }
 
 // enqueue a packet to the usb engine for transfer to/from the host
@@ -245,6 +246,29 @@ arm_setup_token(void)
     usb_device_enqueue(0, 0, (byte *)&setup_buffer, sizeof(setup_buffer));
 }
 
+// a Request Error (USB 2.0 9.2.7, 8.5.3.4): STALL the data or status stage,
+// whichever the host tries next and in either direction, and take the next
+// SETUP into the stalled OUT bd, which the controller accepts and so ends
+// the stall; the stalled IN bd is taken back when that SETUP arrives
+static
+void
+stall_ep0(void)
+{
+    volatile struct bdt *bdt;
+
+    endpoints[0].toggle[0] = 0;
+    endpoints[0].toggle[1] = BD_FLAGS_DATA;
+
+    bdt = MYBDT(0, 1, endpoints[0].bdtodd[1]);
+    assert(! (TF_LITTLE(bdt->flags) & BD_FLAGS_OWN));
+    bdt->flags = TF_LITTLE(BD_FLAGS_OWN|BD_FLAGS_STALL);
+
+    bdt = MYBDT(0, 0, endpoints[0].bdtodd[0]);
+    assert(! (TF_LITTLE(bdt->flags) & BD_FLAGS_OWN));
+    bdt->buffer = (byte *)TF_LITTLE(KVA_TO_PA((int)&setup_buffer));
+    bdt->flags = TF_LITTLE(BD_FLAGS_BC_ENC(sizeof(setup_buffer))|BD_FLAGS_OWN|BD_FLAGS_STALL|BD_FLAGS_DTS);
+}
+
 // send the first packet of a control IN data stage from data_buffer
 static
 void
@@ -255,9 +279,10 @@ start_control_in(int endpoint)
     usb_device_enqueue(0, 1, endpoints[endpoint].data_buffer, MIN(endpoints[endpoint].data_length, endpoints[endpoint].packetsize));
 }
 
-// copy the descriptor GET_DESCRIPTOR asks for into data_buffer
+// copy the descriptor GET_DESCRIPTOR asks for into data_buffer; false if
+// the device has no such descriptor (a Request Error)
 static
-void
+bool
 handle_get_descriptor(int endpoint, uint16 value, uint16 length)
 {
     endpoints[endpoint].data_pid = TOKEN_IN;
@@ -280,7 +305,7 @@ handle_get_descriptor(int endpoint, uint16 value, uint16 length)
         // find the string descriptor
         j = usb_string_descriptor_offset(string_descriptor, string_descriptor_length, value & 0xff);
         if (j == -1) {
-            endpoints[endpoint].data_length = 0;  // what to return here?
+            return false;
         } else {
             assert(string_descriptor[j]);
             endpoints[endpoint].data_length = MIN(string_descriptor[j], length);
@@ -303,8 +328,11 @@ handle_get_descriptor(int endpoint, uint16 value, uint16 length)
             }
         }
     } else {
-        assert(0);
+        // DEVICE_QUALIFIER, OTHER_SPEED_CONFIGURATION, DEBUG, ...: a
+        // full-speed-only device has none of them
+        return false;
     }
+    return true;
 }
 
 // handle a standard (not class or vendor) SETUP request on EP0
@@ -317,7 +345,10 @@ handle_standard_request(int endpoint, const struct setup *setup, uint16 length)
 
     value = TF_LITTLE(setup->value);
     if (setup->request == REQUEST_GET_DESCRIPTOR) {
-        handle_get_descriptor(endpoint, value, length);
+        if (! handle_get_descriptor(endpoint, value, length)) {
+            stall_ep0();
+            return;
+        }
         start_control_in(endpoint);
         return;
     } else if (setup->request == REQUEST_GET_STATUS) {
@@ -330,26 +361,35 @@ handle_standard_request(int endpoint, const struct setup *setup, uint16 length)
         start_control_in(endpoint);
         return;
     } else if (setup->request == REQUEST_CLEAR_FEATURE) {
-        assert(! length);
-        // if we're recovering from an error...
-        if (setup->requesttype == 0x02 && ! value) {
-            // wIndex is the host's: only an endpoint this device has, and
-            // never EP0, whose toggles the control transfer itself owns
-            endpoint2 = TF_LITTLE(setup->index) & 0x0f;
-            if (endpoint2 && endpoint2 < ENDPOINTS) {
-                // clear the data toggle
-                endpoints[endpoint2].toggle[0] = 0;
-                endpoints[endpoint2].toggle[1] = 0;
-            }
-        } else {
-            assert(0);
+        // the only feature this device clears is an endpoint's halt
+        // (ENDPOINT_HALT is 0), and wIndex is the host's: only an endpoint
+        // this device has; anything else is a Request Error (USB 2.0 9.4.1)
+        endpoint2 = TF_LITTLE(setup->index) & 0x0f;
+        if (setup->requesttype != 0x02 || value || length || endpoint2 >= ENDPOINTS) {
+            stall_ep0();
+            return;
+        }
+        // EP0's toggles are the control transfer's own
+        if (endpoint2) {
+            // clear the data toggle
+            endpoints[endpoint2].toggle[0] = 0;
+            endpoints[endpoint2].toggle[1] = 0;
         }
     } else if (setup->request == REQUEST_SET_ADDRESS) {
         next_address = (byte)value;
     } else if (setup->request == REQUEST_SET_CONFIGURATION) {
-        assert(value == 1);
-        cdcacm_attached_count++;
-        cdcacm_attached = 1;
+        if (value == 1) {
+            cdcacm_attached_count++;
+            cdcacm_attached = 1;
+        } else if (! value) {
+            // back to the address state: the host closed the device
+            cdcacm_active = 0;
+            cdcacm_attached = 0;
+        } else {
+            // there is only configuration 1
+            stall_ep0();
+            return;
+        }
     } else if (setup->request == REQUEST_GET_CONFIGURATION) {
         endpoints[endpoint].data_pid = TOKEN_IN;
 
@@ -359,7 +399,10 @@ handle_standard_request(int endpoint, const struct setup *setup, uint16 length)
         start_control_in(endpoint);
         return;
     } else {
-        assert(0);
+        // SET_FEATURE, SET_DESCRIPTOR, GET_INTERFACE, SET_INTERFACE,
+        // SYNCH_FRAME: none is supported
+        stall_ep0();
+        return;
     }
 
     // prepare to transfer status (in the other direction)
@@ -450,6 +493,16 @@ usb_isr(void)
 
     // *** device ***
 
+    // if we just STALLed a token of a request stall_ep0() rejected...
+    if (U1IR & _U1IR_STALLIF_MASK) {
+        // the controller also sets EP0's stall status; clear it, as
+        // Microchip's own stack (MLA USBStallHandler) does, so it can't
+        // keep EP0 stalled past the stall its bds hold until the next SETUP
+        U1EP0 &= ~(uint32)_U1EP0_EPSTALL_MASK;
+
+        U1IR = _U1IR_STALLIF_MASK;
+    }
+
     // if we just transferred a token...
     if (U1IR & _U1IR_TRNIF_MASK) {
         int bc;
@@ -498,6 +551,10 @@ usb_isr(void)
 
             setup = (struct setup *)TF_LITTLE((int)PA_TO_KVA((uintptr)bdt->buffer));
             assert((void *)setup == (void *)&setup_buffer);
+
+            // take back the IN bd a rejected request left stalled (it never
+            // completes, so the controller's ping-pong pointer stays put)
+            MYBDT(0, 1, endpoints[0].bdtodd[1])->flags = 0;
 
             // unsuspend the usb packet engine
             U1CON &= ~(uint32)_U1CON_TOKBUSY_MASK;
