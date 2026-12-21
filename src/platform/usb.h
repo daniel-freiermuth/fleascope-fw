@@ -45,6 +45,12 @@ void
 usb_device_enqueue(int endpoint, int tx, byte *buffer, int length);
 
 typedef void (*usb_reset_cbfn)(void);
+// a class or vendor request: an IN request fills buffer with its reply, at
+// most length bytes, and returns its length; an OUT request takes the data
+// stage's length bytes from buffer (none, or a data stage longer than EP0's
+// buffer, which is dropped: NULL and 0) and returns 0; a request the
+// callback does not support returns USB_REQUEST_ERROR, which EP0 STALLs
+#define USB_REQUEST_ERROR  (-1)
 typedef int (*usb_control_cbfn)(const struct setup *setup, byte *buffer, int length);
 typedef int (*usb_bulk_cbfn)(bool in, byte *buffer, int length);
 
