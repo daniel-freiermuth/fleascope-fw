@@ -123,6 +123,14 @@ All notable changes to the firmware are documented here.
   halting a `SODEBUG=1` build). Covered by `test_unsupported_standard_requests_are_stalled`,
   `test_set_configuration_0_detaches_cdcacm` and the other STALL tests in
   `test/unit/test_usb.c`.
+- **USB: SET_CONFIGURATION restarts the bulk and interrupt endpoints at DATA0.** Configuring
+  the device resets every endpoint's data toggle, the host's too (USB 2.0 9.4.5), but the
+  firmware kept its own toggles and the ones in the packets it had armed. After a
+  SET_CONFIGURATION(0) and (1), or a repeated SET_CONFIGURATION(1) (libusb/pyusb
+  `set_configuration()`), the host's first bulk OUT packet, DATA0, met a DATA1 descriptor and
+  was dropped as a duplicate, losing the first command, and pending bulk IN packets went out
+  with the old toggles. Covered by `test_set_configuration_restarts_bulk_out_at_data0` and
+  `test_set_configuration_again_restarts_bulk_in_at_data0` in `test/unit/test_usb.c`.
 
 ### Removed
 - The `edit` argument of `terminal_command_ack()` in `src/platform/terminal.c`. It reprinted
