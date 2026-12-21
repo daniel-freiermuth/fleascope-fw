@@ -170,9 +170,24 @@ fills each 64-byte USB packet completely), so a host counts bytes, also when
 it reads raw bulk transfers in WinUSB mode. Each
 sample is N bits, lowest selected channel first, packed LSB first and back
 to back within the packet. When the stream stops, a partial last packet is
-padded with zero bits to full size; then the prompt follows. Errors:
+padded with zero bits to full size; then the prompt follows. When the stream
+overran (below), the line `overrun` comes between the packets and that
+prompt. Errors:
 `us_per_sample too large (max 139808)`,
 `n_samples_per_packet too large (max …)`.
+
+With a `us_per_sample` period, the firmware takes a sample each time a period
+ends. A period that ends while it is still sending a packet is sampled late,
+as soon as the send returns. If a second period ends before that (the host or
+the USB link does not keep up, or the period is too short for the firmware),
+a period has gone by without a sample, and the samples after it would be off
+by a period. When the host stops reading for a second, the firmware gives up
+on it and drops what it was sending, at any `us_per_sample`. Either way, it
+then stops sending instead: the packets the host got until then hold valid
+samples, one per period and in order (a partial last packet is padded as
+above). After the host's Ctrl-C, the line `overrun` and the prompt follow.
+With `us_per_sample` 0 the samples have no period, so only the dropped data
+is detected.
 
 ### `wave (square|sine|triangle|ekg) <hz>`
 

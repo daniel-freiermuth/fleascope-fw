@@ -364,6 +364,39 @@ ds_timer_config(int us_per_sample, int bus_mhz, int *tckps, int *pr3)
     return true;
 }
 
+// digital_stream takes one sample per Timer3 period, when it sees T3IF, which
+// Timer3 sets at the end of each period.  A period that ends while the stream
+// is still busy with the previous sample (sending its packet) leaves T3IF
+// set, and its sample is taken late, as soon as the stream polls again.  T3IF
+// latches only once, though: if a second period ends before the stream
+// clears it, a period has gone by without a sample, and the samples that
+// follow are a period off.  With Timer3 started at bus tick `start`, a
+// period of `period` bus ticks and a prescale of `ps`, T3IF is set when TMR3
+// matches PR3 (FRM DS60001105G 14.3.3), a prescaled tick before the period
+// ends: for sample n (from 0) at start + (n+1)*period - ps, plus a few ticks
+// of event latency.  The stream must see and clear it before T3IF for the
+// next sample, the sample's deadline.  This returns sample 0's deadline, one
+// tick earlier still for the core timer's 2-tick resolution of `now`; each
+// later sample's is one period after the one before.  A `start` read before
+// Timer3 started, and the event latency, move every deadline earlier than
+// the real one, so ds_sample_late() then reports every lost period, plus
+// samples seen that close before their deadline.
+static inline unsigned int
+ds_first_deadline(unsigned int start, unsigned int period, unsigned int ps)
+{
+    return start + 2*period - ps - 1;
+}
+
+// True when the stream saw T3IF for a sample at bus tick `now`, at or after
+// the sample's `deadline` (ds_first_deadline): a period went by without a
+// sample.  Wrap-safe while now is within 2^31 bus ticks (17.9 s at 120 MHz)
+// of deadline.
+static inline bool
+ds_sample_late(unsigned int now, unsigned int deadline)
+{
+    return (int)(now - deadline) >= 0;
+}
+
 // Stores the virtual channel numbers selected by channel_mask, lowest
 // first, in chan_pos and returns how many there are.
 static inline int

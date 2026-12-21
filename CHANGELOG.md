@@ -61,6 +61,14 @@ All notable changes to the firmware are documented here.
   characters. Line editing and its echo are unchanged.
 
 ### Fixed
+- **`digital_stream` stops with `overrun` instead of sending samples after a gap.** With a
+  `us_per_sample` period, a sample whose period ended while a packet was being sent is taken
+  late, when the send returns; when the send took longer than another period (the host or the
+  USB link not keeping up), the periods in between were never sampled and the following
+  samples were sent as if they were next, with nothing in the stream to show it. A host that
+  stopped reading for a second also lost packets silently, at any `us_per_sample`. It now stops
+  sending after the last valid sample and, after the host's Ctrl-C, prints `overrun` before
+  the prompt.
 - **`stream` stops with `overrun` instead of sending overwritten samples.** When the host or
   the USB link fell more than the 2560-sample buffer behind (e.g. `stream 2 1 16`, or a host
   that pauses reading), `stream` kept sending buffer slots the ADC had already refilled, as if
