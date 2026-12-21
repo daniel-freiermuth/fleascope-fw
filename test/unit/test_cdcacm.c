@@ -511,9 +511,10 @@ test_reset_mid_transfer_starts_the_ring_over(void)
 
 // SET_LINE_CODING with the IN direction bit: usb_isr hands the class
 // callback EP0's data_buffer, still holding a previous transfer's bytes, to
-// fill a reply (usb.c's class IN branch); cdcacm keeps the line coding it had
+// fill a reply (usb.c's class IN branch); cdcacm rejects the request and
+// keeps the line coding it had
 static void
-test_set_line_coding_in_the_in_direction_keeps_the_coding(void)
+test_set_line_coding_in_the_in_direction_is_rejected(void)
 {
     static const struct setup set = { 0x21, 0x20 /*SET_LINE_CODING*/, 0, 0, 7 };
     static const struct setup set_in = { 0xa1, 0x20 /*SET_LINE_CODING*/, 0, 0, 7 };
@@ -524,7 +525,7 @@ test_set_line_coding_in_the_in_direction_keeps_the_coding(void)
     usb_control(&set, coding, sizeof(coding));
 
     memset(buffer, 0x55, sizeof(buffer));  // a previous transfer's leftovers
-    usb_control(&set_in, buffer, sizeof(buffer));
+    TEST_ASSERT_EQUAL_INT(USB_REQUEST_ERROR, usb_control(&set_in, buffer, sizeof(buffer)));
 
     memset(buffer, 0, sizeof(buffer));
     TEST_ASSERT_EQUAL_INT(sizeof(buffer), usb_control(&get, buffer, sizeof(buffer)));
@@ -547,6 +548,6 @@ main(void)
     RUN_TEST(test_dropped_counts_every_print_lost_to_a_missing_reader);
     RUN_TEST(test_print_longer_than_the_ring_is_dropped);
     RUN_TEST(test_reset_mid_transfer_starts_the_ring_over);
-    RUN_TEST(test_set_line_coding_in_the_in_direction_keeps_the_coding);
+    RUN_TEST(test_set_line_coding_in_the_in_direction_is_rejected);
     return UNITY_END();
 }

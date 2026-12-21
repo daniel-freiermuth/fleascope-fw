@@ -7,9 +7,9 @@
 // bus reset, the hostname and serial
 // number patched into the '@' and '#' string descriptor templates, class
 // and vendor data stages kept inside EP0's data_buffer whatever wLength the
-// host sends, and the STALL of a standard request the device does not
-// support; and the byte count of a bulk OUT packet that usb_isr() hands to
-// cdcacm.
+// host sends, and the STALL of a standard, class or vendor request the
+// device does not support; and the byte count of a bulk OUT packet that
+// usb_isr() hands to cdcacm.
 //
 // usb.c is compiled into this test with the USB controller simulated. The
 // test plays the controller and the host: a token uses the buffer descriptor
@@ -763,8 +763,9 @@ test_class_out_data_up_to_the_buffer_reaches_the_callback(void)
 }
 
 // a class OUT request with wLength 255: every packet stays in data_buffer,
-// the data the buffer cannot hold is dropped without calling the class
-// callback, the status stage completes and the next request is taken
+// the data the buffer cannot hold is dropped, the class callback gets the
+// request without it, the status stage completes and the next request is
+// taken
 static void
 test_class_out_longer_than_the_buffer_is_dropped(void)
 {
@@ -779,12 +780,13 @@ test_class_out_longer_than_the_buffer_is_dropped(void)
         host_out(0, command+offset, MIN(PACKET_SIZE, (int)sizeof(command)-offset));
         assert_other_endpoints_unchanged();
     }
-    TEST_ASSERT_EQUAL_INT(0, control_calls);
+    TEST_ASSERT_EQUAL_INT(1, control_calls);
+    TEST_ASSERT_EQUAL_INT(0, control_length);
     status_stage_in();
 
     host_setup(0x21, 0x20 /*SET_LINE_CODING*/, 0, 0, sizeof(coding));
     host_out(0, coding, sizeof(coding));
-    TEST_ASSERT_EQUAL_INT(1, control_calls);
+    TEST_ASSERT_EQUAL_INT(2, control_calls);
     TEST_ASSERT_EQUAL_INT(sizeof(coding), control_length);
     TEST_ASSERT_EQUAL_MEMORY(coding, control_data, sizeof(coding));
     status_stage_in();
@@ -945,16 +947,18 @@ test_set_line_coding_shorter_than_a_coding_keeps_the_coding(void)
     TEST_ASSERT_EQUAL_MEMORY(coding, reply, sizeof(coding));
 }
 
-// GET_LINE_CODING with the OUT direction and wLength 0: there is no data
-// stage and no buffer, so cdcacm has nothing to fill (a 7-byte copy would
-// write NULL) and the transfer ends with its status stage
+// GET_LINE_CODING with wLength 0: there is no data stage, so the transfer
+// ends with its IN status stage
 static void
-test_get_line_coding_without_data_writes_nothing(void)
+test_get_line_coding_with_wlength_0_has_no_data_stage(void)
 {
-    host_setup(0x21, 0x21 /*GET_LINE_CODING*/, 0, 0, 0);
+    host_setup(0xa1, 0x21 /*GET_LINE_CODING*/, 0, 0, 0);
     TEST_ASSERT_EQUAL_INT(1, control_calls);
-    TEST_ASSERT_EQUAL_INT(0, control_length);
     status_stage_in();
+    TEST_ASSERT_TRUE(status_data1);
+
+    get_descriptor(DEVICE_DESCRIPTOR, 0, 18);
+    TEST_ASSERT_EQUAL_INT(18, nreply);
 }
 
 // GET_LINE_CODING with wLength past a coding: the reply is the 7-byte
@@ -1190,8 +1194,25 @@ static const struct setup rejected[] = {
     { 0x02, REQUEST_CLEAR_FEATURE, 0 /*ENDPOINT_HALT*/, 0x81, 2 },
 };
 
-// every rejected request is STALLed in the direction of its next stage, and
-// EP0 then answers GET_DESCRIPTOR in full, with its usual toggles
+// EP0 rejected a request: the stage the host tries next, IN (tx) or OUT, is
+// STALLed, again when the host retries it, and EP0 then answers
+// GET_DESCRIPTOR in full, with its usual toggles
+static void
+assert_stalled_then_recovers(int tx)
+{
+    assert_ep0_stalled();
+    stall(0, tx);
+    // a host that retries the stage gets the STALL again
+    stall(0, tx);
+
+    get_descriptor(DEVICE_DESCRIPTOR, 0, 18);
+    TEST_ASSERT_EQUAL_INT(18, nreply);
+    TEST_ASSERT_EQUAL_MEMORY(device_descriptor, reply, 18);
+    TEST_ASSERT_TRUE(packets[0].data1);
+    TEST_ASSERT_TRUE(status_data1);
+}
+
+// every rejected request is STALLed in the direction of its next stage
 static void
 test_unsupported_standard_requests_are_stalled(void)
 {
@@ -1200,17 +1221,81 @@ test_unsupported_standard_requests_are_stalled(void)
     for (int i = 0; i < (int)LENGTHOF(rejected); i++) {
         s = &rejected[i];
         host_setup(s->requesttype, s->request, s->value, s->index, s->length);
-        assert_ep0_stalled();
-        stall(0, ! s->length || (s->requesttype & 0x80));
-        // a host that retries the stage gets the STALL again
-        stall(0, ! s->length || (s->requesttype & 0x80));
-
-        get_descriptor(DEVICE_DESCRIPTOR, 0, 18);
-        TEST_ASSERT_EQUAL_INT(18, nreply);
-        TEST_ASSERT_EQUAL_MEMORY(device_descriptor, reply, 18);
-        TEST_ASSERT_TRUE(packets[0].data1);
-        TEST_ASSERT_TRUE(status_data1);
+        assert_stalled_then_recovers(! s->length || (s->requesttype & 0x80));
     }
+}
+
+// class and vendor requests cdcacm does not support: a vendor request, a
+// class request it does not know, one to another recipient or interface, or
+// one in the direction its request does not have
+static const struct setup rejected_by_cdcacm[] = {
+    // no data stage: the IN status stage is STALLed
+    { 0x40, 0x01 /*vendor*/, 0, 0, 0 },
+    { 0x41, 0x01 /*vendor*/, 0, 0, 0 },
+    { 0x21, 0x7f /*unknown*/, 0, 0, 0 },
+    { 0x20, 0x22 /*SET_CONTROL_LINE_STATE, to the device*/, 3, 0, 0 },
+    { 0x21, 0x22 /*SET_CONTROL_LINE_STATE, to interface 1*/, 3, 1, 0 },
+    { 0x61, 0x22 /*SET_CONTROL_LINE_STATE, reserved type*/, 3, 0, 0 },
+    { 0x21, 0x21 /*GET_LINE_CODING, OUT: no buffer to fill*/, 0, 0, 0 },
+    // an IN data stage: its first IN token is STALLed
+    { 0xc0, 0x01 /*vendor*/, 0, 0, 4 },
+    { 0xc1, 0x21 /*vendor*/, 0, 0, 7 },
+    { 0xa1, 0x7f /*unknown*/, 0, 0, 2 },
+    { 0xa1, 0x21 /*GET_LINE_CODING, of interface 1*/, 0, 1, 7 },
+    { 0xa1, 0x20 /*SET_LINE_CODING, IN*/, 0, 0, 7 },
+    { 0xa1, 0x00 /*SEND_ENCAPSULATED_COMMAND, IN*/, 0, 0, 4 },
+    { 0xa1, 0x22 /*SET_CONTROL_LINE_STATE, IN*/, 0, 0, 2 },
+    { 0xa1, 0x23 /*SEND_BREAK, IN*/, 0, 0, 2 },
+};
+
+// each is STALLed in the direction of its next stage, in place of a host
+// controlled assert or a zero-length IN data stage
+static void
+test_unsupported_class_and_vendor_requests_are_stalled(void)
+{
+    const struct setup *s;
+
+    for (int i = 0; i < (int)LENGTHOF(rejected_by_cdcacm); i++) {
+        s = &rejected_by_cdcacm[i];
+        control_calls = 0;
+        host_setup(s->requesttype, s->request, s->value, s->index, s->length);
+        TEST_ASSERT_EQUAL_INT(1, control_calls);
+        assert_stalled_then_recovers(1);
+    }
+}
+
+// a class or vendor OUT request with a data stage reaches the callback only
+// after its data, also one longer than data_buffer, whose data is dropped:
+// the data stage is taken, and its IN status stage STALLed
+static void
+test_unsupported_out_requests_with_data_stall_their_status_stage(void)
+{
+    static const byte data[100] = { 1, 2, 3, 4, 5, 6, 7 };
+    static const struct setup out[] = {
+        { 0x40, 0x01 /*vendor*/, 0, 0, 7 },
+        { 0x21, 0x7f /*unknown*/, 0, 0, 7 },
+        { 0x21, 0x20 /*SET_LINE_CODING, to interface 1*/, 0, 1, 7 },
+        { 0x40, 0x01 /*vendor, past data_buffer*/, 0, 0, sizeof(data) },
+        { 0x21, 0x7f /*unknown, past data_buffer*/, 0, 0, sizeof(data) },
+    };
+    const struct setup *s;
+
+    for (int i = 0; i < (int)LENGTHOF(out); i++) {
+        s = &out[i];
+        control_calls = 0;
+        host_setup(s->requesttype, s->request, s->value, s->index, s->length);
+        for (int offset = 0; offset < s->length; offset += PACKET_SIZE) {
+            TEST_ASSERT_EQUAL_INT(0, control_calls);
+            host_out(0, data+offset, MIN(PACKET_SIZE, s->length-offset));
+        }
+        TEST_ASSERT_EQUAL_INT(1, control_calls);
+        assert_stalled_then_recovers(1);
+    }
+
+    // the line coding is the one it was
+    control_read(0xa1, 0x21 /*GET_LINE_CODING*/, 0, 0, 7);
+    TEST_ASSERT_EQUAL_INT(7, nreply);
+    TEST_ASSERT_NOT_EQUAL(0, memcmp(data, reply, 7));
 }
 
 // a SETUP right after a rejected one, before any token of its stages, is
@@ -1423,7 +1508,7 @@ main(void)
     RUN_TEST(test_out_packet_in_place_of_a_setup_is_dropped);
     RUN_TEST(test_set_line_coding_without_data_keeps_the_coding);
     RUN_TEST(test_set_line_coding_shorter_than_a_coding_keeps_the_coding);
-    RUN_TEST(test_get_line_coding_without_data_writes_nothing);
+    RUN_TEST(test_get_line_coding_with_wlength_0_has_no_data_stage);
     RUN_TEST(test_get_line_coding_longer_than_a_coding_replies_only_the_coding);
     RUN_TEST(test_get_line_coding_shorter_than_a_coding_replies_its_start);
     RUN_TEST(test_class_in_longer_than_the_buffer_stays_in_it);
@@ -1433,6 +1518,8 @@ main(void)
     RUN_TEST(test_clear_endpoint_halt_of_an_endpoint_past_the_table_writes_nothing);
     RUN_TEST(test_clear_endpoint_halt_of_ep0_keeps_the_control_toggles);
     RUN_TEST(test_unsupported_standard_requests_are_stalled);
+    RUN_TEST(test_unsupported_class_and_vendor_requests_are_stalled);
+    RUN_TEST(test_unsupported_out_requests_with_data_stall_their_status_stage);
     RUN_TEST(test_setup_right_after_a_rejection_is_taken);
     RUN_TEST(test_set_configuration_0_detaches_cdcacm);
     RUN_TEST(test_set_configuration_restarts_bulk_out_at_data0);

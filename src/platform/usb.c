@@ -500,12 +500,19 @@ handle_ep0_data(int endpoint, int tx, int pid, int bc)
                 usb_device_enqueue(0, 0, endpoints[endpoint].data_buffer, endpoints[endpoint].data_length-endpoints[endpoint].data_offset);
             }
         } else {
-            // put it to our caller, unless it was dropped!
+            // put it to our caller; data data_buffer could not hold was
+            // dropped, and the caller gets the request without it, to
+            // accept or reject
+            assert(control_transfer_cbfn);
             if ((size_t)endpoints[endpoint].data_length <= sizeof(endpoints[endpoint].data_buffer)) {
-                assert(control_transfer_cbfn);
                 rv = control_transfer_cbfn(&setup_buffer, endpoints[endpoint].data_buffer, endpoints[endpoint].data_length);
-                assert(rv != -1);
-                (void)rv;  // only checked by assert()
+            } else {
+                rv = control_transfer_cbfn(&setup_buffer, NULL, 0);
+            }
+            if (rv == USB_REQUEST_ERROR) {
+                // a Request Error: STALL the status stage
+                stall_ep0();
+                return;
             }
 
             // status uses data1
@@ -619,14 +626,27 @@ usb_isr(void)
                     length = (uint16)MIN(length, sizeof(endpoints[endpoint].data_buffer));
                     assert(control_transfer_cbfn);
                     rv = control_transfer_cbfn(setup, endpoints[endpoint].data_buffer, length);
-                    assert(rv >= 0);
-                    assert(rv <= length);
+                    if (rv == USB_REQUEST_ERROR) {
+                        // a Request Error: STALL the data stage
+                        stall_ep0();
+                    } else if (! rv) {
+                        // wLength 0: there is no data stage
+                        assert(! length);
 
-                    // prepare to send data, TOKEN_IN(s) will follow
-                    endpoints[endpoint].data_pid = TOKEN_IN;
-                    assert(rv > 0);  // if you don't have a length, use out!
-                    endpoints[endpoint].data_length = rv;
-                    usb_device_enqueue(0, 1, endpoints[endpoint].data_buffer, endpoints[endpoint].data_length);
+                        // status uses data1
+                        assert(endpoints[endpoint].toggle[1] == BD_FLAGS_DATA);
+
+                        // prepare to transfer status (in the other direction)
+                        usb_device_enqueue(0, 1, NULL, 0);
+                    } else {
+                        assert(rv > 0);
+                        assert(rv <= length);
+
+                        // prepare to send data, TOKEN_IN(s) will follow
+                        endpoints[endpoint].data_pid = TOKEN_IN;
+                        endpoints[endpoint].data_length = rv;
+                        usb_device_enqueue(0, 1, endpoints[endpoint].data_buffer, endpoints[endpoint].data_length);
+                    }
                 } else {
                     // host is sending data
                     if (length) {
@@ -638,14 +658,16 @@ usb_isr(void)
                         // data transfer is done; put it to our caller!
                         assert(control_transfer_cbfn);
                         rv = control_transfer_cbfn(&setup_buffer, NULL, 0);
-                        assert(rv != -1);
-                        (void)rv;  // only checked by assert()
+                        if (rv == USB_REQUEST_ERROR) {
+                            // a Request Error: STALL the status stage
+                            stall_ep0();
+                        } else {
+                            // status uses data1
+                            assert(endpoints[endpoint].toggle[1] == BD_FLAGS_DATA);
 
-                        // status uses data1
-                        assert(endpoints[endpoint].toggle[1] == BD_FLAGS_DATA);
-
-                        // prepare to transfer status (in the other direction)
-                        usb_device_enqueue(0, 1, NULL, 0);
+                            // prepare to transfer status (in the other direction)
+                            usb_device_enqueue(0, 1, NULL, 0);
+                        }
                     }
                 }
             }

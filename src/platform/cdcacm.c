@@ -315,63 +315,68 @@ static uint8 line_coding[7] = {
   FILL_LINE_CODING(115200, 0, 0, 8) /* Default is 115200 BPS and 8N1 format. */
 };
 
-// this function implements the CDCACM usb setup control transfer.
+// this function implements the CDCACM usb setup control transfer; the setup
+// is the host's, so a request this function does not support, a vendor
+// request, one to another recipient or in the direction its request does
+// not have, is a Request Error, in every build
 static int
 cdcacm_control_transfer(const struct setup *setup, byte *buffer, int length)
 {
-#if SODEBUG
+    bool in;
+
     if ((setup->requesttype & 0x60) != (SETUP_TYPE_CLASS<<5)) {
-        return 0;
+        return USB_REQUEST_ERROR;
     }
     if ((setup->requesttype & 0x1f) != (SETUP_RECIP_INTERFACE<<0)) {
-        return 0;
+        return USB_REQUEST_ERROR;
     }
     if (setup->index != 0 /*comm*/) {
-        return 0;
+        return USB_REQUEST_ERROR;
     }
-#endif
+    in = setup->requesttype & 0x80;
     switch(setup->request) {
         case CDCRQ_SEND_ENCAPSULATED_COMMAND:
-            assert(! (setup->requesttype & 0x80));
+            if (in) {
+                return USB_REQUEST_ERROR;
+            }
             length = 0;
             break;
         case CDCRQ_GET_ENCAPSULATED_RESPONSE:
-            assert(setup->requesttype & 0x80);
+            if (! in) {
+                return USB_REQUEST_ERROR;
+            }
             assert(length <= CDCACM_PACKET_SIZE);
             memset(buffer, 0, (size_t)length);
             break;
         case CDCRQ_SET_LINE_CODING:
-            // only a 7-byte OUT data stage is a line coding: a shorter one
-            // (none at all: no buffer), or an IN request, whose buffer
-            // holds a previous transfer's bytes, leaves it as it was
-            if (! (setup->requesttype & 0x80) && length == sizeof(line_coding)) {
+            if (in) {
+                return USB_REQUEST_ERROR;
+            }
+            // only a 7-byte data stage is a line coding: a shorter one
+            // (none at all: no buffer) leaves it as it was
+            if (length == sizeof(line_coding)) {
                 memcpy(line_coding, buffer, sizeof(line_coding));
             }
             length = 0;
             break;
         case CDCRQ_GET_LINE_CODING:
-            // only an IN request has a buffer to fill, and the reply is the
-            // coding, no longer than the host asked for: an OUT request
-            // (none at all: no buffer) gets nothing, and the bytes past the
-            // coding would be a previous transfer's
-            if (setup->requesttype & 0x80) {
-                length = MIN(length, (int)sizeof(line_coding));
-                memcpy(buffer, line_coding, (size_t)length);
-            } else {
-                length = 0;
+            if (! in) {
+                return USB_REQUEST_ERROR;
             }
+            // the reply is the coding, no longer than the host asked for:
+            // the bytes past the coding would be a previous transfer's
+            length = MIN(length, (int)sizeof(line_coding));
+            memcpy(buffer, line_coding, (size_t)length);
             break;
         case CDCRQ_SET_CONTROL_LINE_STATE:
-            assert(! (setup->requesttype & 0x80));
-            length = 0;
-            break;
         case CDCRQ_SEND_BREAK:
+            if (in) {
+                return USB_REQUEST_ERROR;
+            }
             length = 0;
             break;
         default:
-            assert(0);
-            length = 0;
-            break;
+            return USB_REQUEST_ERROR;
     }
 
     return length;
