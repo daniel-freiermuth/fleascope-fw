@@ -1051,8 +1051,11 @@ test_bulk_out_packet_past_packetsize_hands_over_what_was_armed(void)
 
 // ---- CLEAR_FEATURE(ENDPOINT_HALT)
 
-// the host clears a halt to recover a bulk endpoint: its data toggle
-// restarts at DATA0, and the request is acknowledged
+// the host clears a halt to recover a bulk endpoint (or resets the pipe:
+// WinUsb_ResetPipe, libusb_clear_halt): its data toggle restarts at DATA0
+// (USB 2.0 9.4.5), the request is acknowledged, and the bulk OUT packet
+// cdcacm had already armed takes the host's next packet, DATA0, and then
+// DATA1
 static void
 test_clear_endpoint_halt_resets_the_endpoints_toggles(void)
 {
@@ -1068,6 +1071,43 @@ test_clear_endpoint_halt_resets_the_endpoints_toggles(void)
     TEST_ASSERT_TRUE(status_data1);
     TEST_ASSERT_EQUAL_INT(0, endpoints[bulk_out_ep].toggle[0]);
     TEST_ASSERT_EQUAL_INT(0, endpoints[bulk_out_ep].toggle[1]);
+
+    TEST_ASSERT_FALSE_MESSAGE(host_out(bulk_out_ep, line, sizeof(line)-1), "first bulk OUT after CLEAR_FEATURE armed with DATA1");
+    TEST_ASSERT_EQUAL_INT(2, receive_calls);
+    TEST_ASSERT_TRUE_MESSAGE(host_out(bulk_out_ep, line, sizeof(line)-1), "bulk OUT toggles do not alternate");
+}
+
+// clearing the halt of bulk IN restarts it at DATA0 too: the packets armed
+// before it go out as DATA0 and then DATA1
+static void
+test_clear_endpoint_halt_restarts_bulk_in_at_data0(void)
+{
+    static const byte command[1] = { '\r' };
+    byte line[PACKET_SIZE+3];
+    struct packet packet;
+
+    memset(line, 'x', sizeof(line));
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+    // cdcacm prints only once the host has sent a packet
+    host_out(bulk_out_ep, command, sizeof(command));
+    cdcacm_print(line, 1);
+    host_in(bulk_in_ep, &packet);
+    TEST_ASSERT_FALSE(packet.data1);
+
+    // two packets armed, DATA1 and DATA0
+    cdcacm_print(line, sizeof(line));
+
+    host_setup(0x02, REQUEST_CLEAR_FEATURE, 0 /*ENDPOINT_HALT*/, 0x80|bulk_in_ep, 0);
+    status_stage_in();
+
+    host_in(bulk_in_ep, &packet);
+    TEST_ASSERT_EQUAL_INT(PACKET_SIZE, packet.length);
+    TEST_ASSERT_FALSE_MESSAGE(packet.data1, "first bulk IN after CLEAR_FEATURE sent as DATA1");
+    host_in(bulk_in_ep, &packet);
+    TEST_ASSERT_EQUAL_INT(3, packet.length);
+    TEST_ASSERT_TRUE_MESSAGE(packet.data1, "bulk IN toggles do not alternate");
 }
 
 // wIndex comes from the host: an endpoint number past the device's table
@@ -1389,6 +1429,7 @@ main(void)
     RUN_TEST(test_class_in_longer_than_the_buffer_stays_in_it);
     RUN_TEST(test_bulk_out_packet_past_packetsize_hands_over_what_was_armed);
     RUN_TEST(test_clear_endpoint_halt_resets_the_endpoints_toggles);
+    RUN_TEST(test_clear_endpoint_halt_restarts_bulk_in_at_data0);
     RUN_TEST(test_clear_endpoint_halt_of_an_endpoint_past_the_table_writes_nothing);
     RUN_TEST(test_clear_endpoint_halt_of_ep0_keeps_the_control_toggles);
     RUN_TEST(test_unsupported_standard_requests_are_stalled);

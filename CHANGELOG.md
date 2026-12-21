@@ -139,6 +139,14 @@ All notable changes to the firmware are documented here.
   was dropped as a duplicate, losing the first command, and pending bulk IN packets went out
   with the old toggles. Covered by `test_set_configuration_restarts_bulk_out_at_data0` and
   `test_set_configuration_again_restarts_bulk_in_at_data0` in `test/unit/test_usb.c`.
+- **USB: CLEAR_FEATURE(ENDPOINT_HALT) restarts the packets already armed at DATA0.** Clearing
+  an endpoint's halt (libusb `clear_halt()`, pyusb `clear_halt()`, WinUSB `WinUsb_ResetPipe`)
+  reset the firmware's own data toggles but not the DATA flag of the bulk packets it had
+  already armed, so the host's next bulk OUT packet, DATA0, met a DATA1 descriptor and was
+  dropped as a duplicate, and pending bulk IN packets went out with the old toggles; the
+  firmware's toggles then no longer matched its descriptors, losing more packets. Covered by
+  `test_clear_endpoint_halt_resets_the_endpoints_toggles` and
+  `test_clear_endpoint_halt_restarts_bulk_in_at_data0` in `test/unit/test_usb.c`.
 
 ### Removed
 - The `edit` argument of `terminal_command_ack()` in `src/platform/terminal.c`. It reprinted
