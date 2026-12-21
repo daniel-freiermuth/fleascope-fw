@@ -264,7 +264,6 @@ void
 scope_initialize(void)
 {
     // configure analog capture
-    // N.B. this is called after adc_initialize()
 
     // enable OPA3
     PMD2bits.OPA3MD = 0;
@@ -273,6 +272,12 @@ scope_initialize(void)
 
     ADCCON1bits.ON = 0;  // turn off adc
     while (ADCCON1bits.ON); // Wait until ADC is fully disabled
+
+    // adc clock that the dedicated adcs run from
+    ADCCON3bits.ADCSEL = 3;  // Select ADC input clock source = SYSCLK 120Mhz
+    ADCCON3bits.CONCLKDIV = 0;  // Analog-to-Digital Control Clock (TQ) Divider = SYSCLK Divide by 1 (8.33ns)
+    ADCCON1bits.FSSCLKEN = 1;  // Fast synchronous SYSCLK to ADC control clock is enabled
+    ADCANCONbits.WKUPCLKCNT = 0x9;  // ADC Warm up delay = (512 * TADx)
 
     // calibrate dedicated adcs 0-4
     ADC0CFG = DEVADC0;
