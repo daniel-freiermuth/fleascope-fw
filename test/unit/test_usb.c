@@ -993,25 +993,17 @@ test_get_line_coding_shorter_than_a_coding_replies_its_start(void)
     TEST_ASSERT_EQUAL_MEMORY(coding, reply, 3);
 }
 
-// cdcacm's GET_ENCAPSULATED_RESPONSE as the release firmware builds it,
-// without its debug assert(length <= 64): it clears all it is given
-static int
-clear_all_given(const struct setup *setup, byte *buffer, int length)
-{
-    (void)setup;
-    control_calls++;
-    control_length = length;
-    memset(buffer, 0, (size_t)length);
-    return length;
-}
-
-// a class IN request with wLength 255: the callback gets no more than
-// data_buffer holds, and the host no more than that back
+// a class IN request with wLength 255: cdcacm's GET_ENCAPSULATED_RESPONSE
+// gets no more than data_buffer holds, more than a packet, and clears it
+// all; the host gets those zeros back, no more, and EP0 takes the next
+// request
 static void
 test_class_in_longer_than_the_buffer_stays_in_it(void)
 {
-    control_transfer_cbfn = clear_all_given;
+    static const byte zeros[sizeof(endpoints[0].data_buffer)];
+
     save_other_endpoints();
+    memset(endpoints[0].data_buffer, 0x55, sizeof(endpoints[0].data_buffer));  // a previous transfer's leftovers
 
     control_read(0xa1, 0x01 /*GET_ENCAPSULATED_RESPONSE*/, 0, 0, 255);
 
@@ -1020,6 +1012,28 @@ test_class_in_longer_than_the_buffer_stays_in_it(void)
     TEST_ASSERT_EQUAL_INT(sizeof(endpoints[0].data_buffer), control_length);
     TEST_ASSERT_EQUAL_INT(2, npackets);
     TEST_ASSERT_EQUAL_INT(sizeof(endpoints[0].data_buffer), nreply);
+    TEST_ASSERT_EQUAL_MEMORY(zeros, reply, sizeof(zeros));
+
+    get_descriptor(DEVICE_DESCRIPTOR, 0, 18);
+    TEST_ASSERT_EQUAL_INT(18, nreply);
+}
+
+// GET_ENCAPSULATED_RESPONSE with wLength 65, one byte past a packet: a
+// reply of 65 zeros, in a full packet and a 1-byte one
+static void
+test_get_encapsulated_response_past_a_packet_is_cleared(void)
+{
+    static const byte zeros[PACKET_SIZE+1];
+
+    memset(endpoints[0].data_buffer, 0x55, sizeof(endpoints[0].data_buffer));  // a previous transfer's leftovers
+
+    control_read(0xa1, 0x01 /*GET_ENCAPSULATED_RESPONSE*/, 0, 0, PACKET_SIZE+1);
+
+    TEST_ASSERT_EQUAL_INT(1, control_calls);
+    TEST_ASSERT_EQUAL_INT(PACKET_SIZE+1, control_length);
+    TEST_ASSERT_EQUAL_INT(2, npackets);
+    TEST_ASSERT_EQUAL_INT(PACKET_SIZE+1, nreply);
+    TEST_ASSERT_EQUAL_MEMORY(zeros, reply, sizeof(zeros));
 }
 
 // ---- bulk OUT packets
@@ -1511,6 +1525,7 @@ main(void)
     RUN_TEST(test_get_line_coding_with_wlength_0_has_no_data_stage);
     RUN_TEST(test_get_line_coding_longer_than_a_coding_replies_only_the_coding);
     RUN_TEST(test_get_line_coding_shorter_than_a_coding_replies_its_start);
+    RUN_TEST(test_get_encapsulated_response_past_a_packet_is_cleared);
     RUN_TEST(test_class_in_longer_than_the_buffer_stays_in_it);
     RUN_TEST(test_bulk_out_packet_past_packetsize_hands_over_what_was_armed);
     RUN_TEST(test_clear_endpoint_halt_resets_the_endpoints_toggles);
