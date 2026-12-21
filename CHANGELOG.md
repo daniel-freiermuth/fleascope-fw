@@ -147,6 +147,13 @@ All notable changes to the firmware are documented here.
   firmware's toggles then no longer matched its descriptors, losing more packets. Covered by
   `test_clear_endpoint_halt_resets_the_endpoints_toggles` and
   `test_clear_endpoint_halt_restarts_bulk_in_at_data0` in `test/unit/test_usb.c`.
+- **USB: CLEAR_FEATURE(ENDPOINT_HALT) of an endpoint the device does not have is STALLed.**
+  The request checked only the endpoint number in wIndex, not its direction or reserved bits,
+  so a halt cleared on bulk OUT 2, bulk IN 3, interrupt OUT 1 or a wIndex such as 0x93 was
+  acknowledged and reset the toggles of the real endpoint in the other direction; the next
+  packet there could go out or be expected with the wrong toggle and be dropped as a
+  duplicate. Only 0x00, 0x80, 0x81, 0x82 and 0x03 are now accepted. Covered by
+  `test_clear_endpoint_halt_of_the_wrong_direction_writes_nothing` in `test/unit/test_usb.c`.
 
 ### Removed
 - The `edit` argument of `terminal_command_ack()` in `src/platform/terminal.c`. It reprinted

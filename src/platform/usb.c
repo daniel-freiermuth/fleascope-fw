@@ -383,6 +383,7 @@ void
 handle_standard_request(int endpoint, const struct setup *setup, uint16 length)
 {
     uint16 value;
+    uint16 index;
     int endpoint2;
 
     value = TF_LITTLE(setup->value);
@@ -405,9 +406,13 @@ handle_standard_request(int endpoint, const struct setup *setup, uint16 length)
     } else if (setup->request == REQUEST_CLEAR_FEATURE) {
         // the only feature this device clears is an endpoint's halt
         // (ENDPOINT_HALT is 0), and wIndex is the host's: only an endpoint
-        // this device has; anything else is a Request Error (USB 2.0 9.4.1)
-        endpoint2 = TF_LITTLE(setup->index) & 0x0f;
-        if (setup->requesttype != 0x02 || value || length || endpoint2 >= ENDPOINTS) {
+        // this device has, number and direction; anything else is a Request
+        // Error (USB 2.0 9.4.1)
+        index = TF_LITTLE(setup->index);
+        endpoint2 = index & 0x0f;
+        if (setup->requesttype != 0x02 || value || length ||
+            (index != 0x00 && index != 0x80 && index != (0x80|bulk_in_ep) &&
+             index != (0x80|int_ep) && index != bulk_out_ep)) {
             stall_ep0();
             return;
         }
