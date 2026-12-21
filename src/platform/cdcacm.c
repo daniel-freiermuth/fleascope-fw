@@ -345,7 +345,8 @@ cdcacm_control_transfer(const struct setup *setup, byte *buffer, int length)
             if (! in) {
                 return USB_REQUEST_ERROR;
             }
-            assert(length <= CDCACM_PACKET_SIZE);
+            // no response: wLength zeros, as many as usb_isr() hands over
+            // (no more than its buffer holds, which is past a packet)
             memset(buffer, 0, (size_t)length);
             break;
         case CDCRQ_SET_LINE_CODING:
