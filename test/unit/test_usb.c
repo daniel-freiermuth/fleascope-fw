@@ -4,6 +4,7 @@
 // splitting a data stage into packets, truncating it to wLength, ending it
 // with a zero-length packet (0b2bb72), OUT data stages, SET_ADDRESS timing,
 // data toggles, SET_CONFIGURATION and the bulk data toggles it restarts,
+// GET_CONFIGURATION and GET_INTERFACE in and out of the configured state,
 // bus reset, the hostname and serial
 // number patched into the '@' and '#' string descriptor templates, class
 // and vendor data stages kept inside EP0's data_buffer whatever wLength the
@@ -1209,7 +1210,6 @@ test_clear_endpoint_halt_of_ep0_keeps_the_control_toggles(void)
 
 #define REQUEST_SET_FEATURE    0x03
 #define REQUEST_SET_DESCRIPTOR 0x07
-#define REQUEST_GET_INTERFACE  0x0a
 #define REQUEST_SET_INTERFACE  0x0b
 #define REQUEST_SYNCH_FRAME    0x0c
 
@@ -1230,7 +1230,7 @@ static const struct setup rejected[] = {
     { 0x80, REQUEST_GET_DESCRIPTOR, 10 << 8 /*DEBUG, lsusb -v*/, 0, 4 },
     { 0x80, REQUEST_GET_DESCRIPTOR, STRING_DESCRIPTOR << 8 | 4 /*one past the last*/, 0, 255 },
     { 0x80, REQUEST_GET_DESCRIPTOR, STRING_DESCRIPTOR << 8 | 0xee, 0, 255 },
-    { 0x81, REQUEST_GET_INTERFACE, 0, 0, 1 },
+    { 0x81, REQUEST_GET_INTERFACE, 0, 0, 1 /*not configured*/ },
     { 0x82, REQUEST_SYNCH_FRAME, 0, 0x81, 2 },
     // an OUT data stage: its first OUT token is STALLed
     { 0x00, REQUEST_SET_DESCRIPTOR, DEVICE_DESCRIPTOR << 8, 0, 18 },
@@ -1524,6 +1524,83 @@ test_set_configuration_of_an_unknown_configuration_keeps_cdcacm(void)
     TEST_ASSERT_EQUAL_UINT32(count, cdcacm_attached_count);
 }
 
+// the configuration value GET_CONFIGURATION answers
+static byte
+get_configuration(void)
+{
+    control_read(0x80, REQUEST_GET_CONFIGURATION, 0, 0, 1);
+    TEST_ASSERT_EQUAL_INT(1, nreply);
+    return reply[0];
+}
+
+// GET_CONFIGURATION answers 0 until SET_CONFIGURATION(1) and again after
+// SET_CONFIGURATION(0) or a bus reset (USB 2.0 9.4.2); a STALLed
+// SET_CONFIGURATION and the bus going idle (suspend, while cdcacm is
+// detached) keep the configuration
+static void
+test_get_configuration_follows_set_configuration(void)
+{
+    TEST_ASSERT_EQUAL_UINT8(0, get_configuration());
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+    TEST_ASSERT_EQUAL_UINT8(1, get_configuration());
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 2, 0, 0);
+    stall(0, 1);
+    TEST_ASSERT_EQUAL_UINT8(1, get_configuration());
+
+    U1IR = _U1IR_IDLEIF_MASK;
+    usb_isr();
+    TEST_ASSERT_FALSE(cdcacm_attached);
+    TEST_ASSERT_EQUAL_UINT8(1, get_configuration());
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 0, 0, 0);
+    status_stage_in();
+    TEST_ASSERT_EQUAL_UINT8(0, get_configuration());
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+    host_reset();
+    TEST_ASSERT_EQUAL_UINT8(0, get_configuration());
+}
+
+// in the configured state GET_INTERFACE of either interface of the
+// configuration answers its alternate setting, 0 (USB 2.0 9.4.4)
+static void
+test_get_interface_of_a_configured_interface_is_alternate_0(void)
+{
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+
+    for (uint16 interface = 0; interface < 2; interface++) {
+        control_read(0x81, REQUEST_GET_INTERFACE, 0, interface, 1);
+        TEST_ASSERT_EQUAL_INT(1, nreply);
+        TEST_ASSERT_EQUAL_UINT8(0, reply[0]);
+        TEST_ASSERT_TRUE(packets[0].data1);
+        TEST_ASSERT_TRUE(status_data1);
+    }
+}
+
+// GET_INTERFACE of an interface the configuration does not have, or once
+// SET_CONFIGURATION(0) leaves the configured state, is a Request Error
+static void
+test_get_interface_of_no_interface_or_unconfigured_is_stalled(void)
+{
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+
+    host_setup(0x81, REQUEST_GET_INTERFACE, 0, 2, 1);
+    assert_stalled_then_recovers(1);
+    host_setup(0x81, REQUEST_GET_INTERFACE, 0, 0x100, 1);
+    assert_stalled_then_recovers(1);
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 0, 0, 0);
+    status_stage_in();
+    host_setup(0x81, REQUEST_GET_INTERFACE, 0, 0, 1);
+    assert_stalled_then_recovers(1);
+}
+
 int
 main(void)
 {
@@ -1570,6 +1647,9 @@ main(void)
     RUN_TEST(test_set_configuration_restarts_bulk_out_at_data0);
     RUN_TEST(test_set_configuration_again_restarts_bulk_in_at_data0);
     RUN_TEST(test_set_configuration_of_an_unknown_configuration_keeps_cdcacm);
+    RUN_TEST(test_get_configuration_follows_set_configuration);
+    RUN_TEST(test_get_interface_of_a_configured_interface_is_alternate_0);
+    RUN_TEST(test_get_interface_of_no_interface_or_unconfigured_is_stalled);
     RUN_TEST(test_print_without_a_reader_is_counted_as_dropped);
     RUN_TEST(test_print_waiting_for_space_across_a_bus_reset_is_dropped);
     return UNITY_END();
