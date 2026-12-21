@@ -356,6 +356,155 @@ test_ds_timer_every_period_smallest_prescaler(void)
     }
 }
 
+// ---- digital_stream sample timing ---------------------------------------
+
+// a sample seen at its deadline is late, one tick before it is not, also
+// where the deadline or the time have wrapped at UINT_MAX
+static void
+test_ds_sample_late(void)
+{
+    TEST_ASSERT_FALSE(ds_sample_late(999, 1000));
+    TEST_ASSERT_TRUE(ds_sample_late(1000, 1000));
+
+    // the first deadline past the wrap, the sample before and after it
+    // (T3IF a prescaled tick before the period ends, one tick of core timer
+    // resolution)
+    TEST_ASSERT_EQUAL_HEX32(0xeu, ds_first_deadline(0xffffff00u, 0x88u, 1));
+    TEST_ASSERT_EQUAL_HEX32(0xfffffeffu, ds_first_deadline(0xfffffe00u, 0x100u, 0x100u));
+    TEST_ASSERT_FALSE(ds_sample_late(0xfffffff0u, 0xeu));
+    TEST_ASSERT_FALSE(ds_sample_late(0xdu, 0xeu));
+    TEST_ASSERT_TRUE(ds_sample_late(0xeu, 0xeu));
+    TEST_ASSERT_TRUE(ds_sample_late(0x10u, 0xfffffff0u));
+}
+
+// counts over every schedule test_ds_sample_late_reports_every_lost_period runs
+static unsigned int ds_on_time;
+static unsigned int ds_lost;
+
+// One stream against a fake Timer3 started at bus tick `start` with a period
+// of `period` ticks and a prescale of `ps`: as on the chip (FRM DS60001105G
+// 14.3.3), T3IF is set `lag` ticks after TMR3 matches PR3, i.e. ps ticks
+// before the period ends plus lag, and the stream clears it when it takes a
+// sample.  T3IF latches once, so a sample taken after two T3IF events since
+// the last one comes after a period without a sample.  The stream polls T3IF
+// at pseudo-random ticks (*seed), often within a few ticks of a sample's
+// deadline (the T3IF event after its own), and the firmware read the start
+// from the core timer (every second bus tick) `skew` ticks before Timer3
+// started.  Every lost period must be reported, and a sample whose period
+// was not lost only within skew + lag + 2 ticks before its deadline.
+// Returns the tick where the stream stopped, at the first sample reported
+// late.
+static unsigned long long
+ds_run_stream(unsigned long long start, unsigned int period, unsigned int ps,
+              unsigned int skew, unsigned int lag, unsigned int *seed)
+{
+    unsigned int deadline = ds_first_deadline((unsigned int)((start - skew) >> 1) << 1, period, ps);
+    // T3IF event k (from 1) is at first + (k-1)*period
+    const unsigned long long first = start + period - ps + lag;
+    unsigned long long cleared = start;  // Timer3 starts with T3IF clear
+    unsigned long long events = 0;  // T3IF events up to cleared
+    unsigned long long n;
+
+    for (n = 0; ; n++) {
+        unsigned long long due = first + (n + 1)*period;  // sample n's real deadline
+        unsigned long long next = first + events*period;  // the next T3IF
+        unsigned long long poll;
+        unsigned long long seen;
+        unsigned long long seen_events;
+        unsigned int r;
+        bool lost;
+        bool late;
+
+        *seed = *seed*1103515245u + 12345u;
+        r = *seed >> 8;
+        switch (r % 4) {
+        case 0:
+            poll = cleared;
+            break;
+        case 1:
+            poll = cleared + r % period;
+            break;
+        case 2:
+            poll = due + r % 7 - 3;
+            break;
+        default:
+            poll = cleared + r % (3*period);
+            break;
+        }
+        if (poll < cleared) {
+            poll = cleared;
+        }
+        seen = poll > next ? poll : next;
+        seen_events = (seen - first) / period + 1;
+        lost = seen_events - events >= 2;
+        late = ds_sample_late((unsigned int)(seen >> 1) << 1, deadline);
+
+        snprintf(msg, sizeof(msg), "P %u ps %u skew %u lag %u seen %llu due %llu",
+                 period, ps, skew, lag, seen, due);
+        if (lost) {
+            TEST_ASSERT_TRUE_MESSAGE(late, msg);
+            ds_lost++;
+        } else {
+            TEST_ASSERT_TRUE_MESSAGE(! late || seen + skew + lag + 2 >= due, msg);
+        }
+        if (late) {
+            return seen;
+        }
+        ds_on_time++;
+        deadline += period;
+        events = seen_events;
+        cleared = seen;
+    }
+}
+
+// every Timer3 period digital_stream can run, near and across the wrap of
+// the bus tick count
+static void
+test_ds_sample_late_reports_every_lost_period(void)
+{
+    static const int us_list[] = { 1, 2, 7, 546, 547, 1000, 4370, 34953, 139808 };
+    static const unsigned int skews[] = { 0, 1, 4 };
+    static const unsigned int lags[] = { 0, 3 };
+    unsigned int seed = 1;
+    size_t i;
+    size_t j;
+    size_t k;
+    size_t l;
+
+    ds_on_time = 0;
+    ds_lost = 0;
+    for (i = 0; i < sizeof(us_list)/sizeof(us_list[0]); i++) {
+        int tckps;
+        int pr3;
+        unsigned int ps;
+        unsigned int period;
+
+        TEST_ASSERT_TRUE(ds_timer_config(us_list[i], BUS_MHZ, &tckps, &pr3));
+        ps = (unsigned int)timer_b_ratio((unsigned)tckps);
+        period = (unsigned int)(pr3 + 1) * ps;
+        for (j = 0; j < sizeof(skews)/sizeof(skews[0]); j++) {
+            const unsigned long long bases[] = {
+                // 300 periods below multiples of 2^32 and 2^33, never below 0
+                1000, 0x300000000ull - 300ull*period, 0x400000000ull - 300ull*period - 1,
+            };
+
+            for (k = 0; k < sizeof(bases)/sizeof(bases[0]); k++) {
+                for (l = 0; l < sizeof(lags)/sizeof(lags[0]); l++) {
+                    unsigned long long t = bases[k];
+                    int streams;
+
+                    for (streams = 0; streams < 200; streams++) {
+                        t = ds_run_stream(t, period, ps, skews[j], lags[l], &seed) + 7;
+                    }
+                }
+            }
+        }
+    }
+    // both outcomes were exercised
+    TEST_ASSERT_GREATER_THAN_UINT(10000, ds_on_time);
+    TEST_ASSERT_GREATER_THAN_UINT(1000, ds_lost);
+}
+
 // ---- digital_stream packets ---------------------------------------------
 
 // nchans 1..9 with the default, max and max+1 samples per packet
@@ -759,6 +908,8 @@ main(void)
     RUN_TEST(test_scope_analog_held_lands_in_level);
     RUN_TEST(test_ds_timer_limits);
     RUN_TEST(test_ds_timer_every_period_smallest_prescaler);
+    RUN_TEST(test_ds_sample_late);
+    RUN_TEST(test_ds_sample_late_reports_every_lost_period);
     RUN_TEST(test_ds_packet_sizing);
     RUN_TEST(test_ds_channel_positions);
     RUN_TEST(test_ds_pack_full_packet_no_overrun);
