@@ -232,7 +232,7 @@ cdcacm_print(const byte *buffer, int length)
     ASSERT(length);
     assert(gpl() == 0);
 
-    if (! cdcacm_attached || discard) {
+    if (! cdcacm_attached || ! cdcacm_active || discard) {
         // DISCARD here
         dropped++;
         return;
@@ -252,6 +252,14 @@ cdcacm_print(const byte *buffer, int length)
     // interrupts enabled. Give up after a second without a reader.
     start = msecs;
     for (;;) {
+        // the host reset, deconfigured or reconfigured the device while we
+        // waited (a reset wipes the ring): output is lost, so drop this too
+        // instead of sending it after the gap
+        if (! cdcacm_attached || ! cdcacm_active || attached_count != cdcacm_attached_count) {
+            splx(x);
+            dropped++;
+            return;
+        }
         closed = (rx_in+NRX-rx_out)%NRX;
         need = (rx_length[rx_in]+length-1)/CDCACM_PACKET_SIZE;
         if (NRX-1-closed >= need) {

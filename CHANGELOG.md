@@ -66,8 +66,8 @@ All notable changes to the firmware are documented here.
   that pauses reading), `stream` kept sending buffer slots the ADC had already refilled, as if
   they were the next samples, with nothing in the stream to show it. A host that stopped reading
   for a second lost samples silently at any rate, as the USB console dropped them. It now stops
-  sending after the last valid sample the host got and, after the host's Ctrl-C, prints
-  `overrun` before the prompt.
+  sending after the last valid sample the host got, also when the host deconfigures or resets
+  the device mid-stream, and, after the host's Ctrl-C, prints `overrun` before the prompt.
 - **`stream` no longer lights the red "waiting for trigger" LED (e3).** It shared scope's
   setup, which lights e3, but has no trigger; e3 stayed on for the whole stream. Now only e2
   (capturing) is on, also for the first `stream` after power-up, when `main()` has lit both.
