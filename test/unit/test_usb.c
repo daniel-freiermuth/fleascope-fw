@@ -1162,6 +1162,35 @@ test_clear_endpoint_halt_of_an_endpoint_past_the_table_writes_nothing(void)
     TEST_ASSERT_EQUAL_INT(8, nreply);
 }
 
+// an endpoint is its number and its direction: wIndex naming a number the
+// device has in the other direction (bulk OUT 2, bulk IN 3, interrupt OUT 1)
+// or with reserved bits set is an endpoint the device does not have, a
+// Request Error, and must not reset the real endpoint's toggles
+static void
+test_clear_endpoint_halt_of_the_wrong_direction_writes_nothing(void)
+{
+    uint16 indexes[] = {
+        0x80|bulk_out_ep, bulk_in_ep, int_ep,
+        0x90|bulk_out_ep, 0x0100|bulk_out_ep, 0x0100|0x80|bulk_in_ep,
+    };
+    struct endpoint before[ENDPOINTS];
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+    // the bulk toggles are DATA1, so a reset would show
+    host_out(bulk_out_ep, (const byte *)"x", 1);
+    TEST_ASSERT_EQUAL_INT(BD_FLAGS_DATA, endpoints[bulk_out_ep].toggle[0]);
+    memcpy(before, endpoints, sizeof(before));
+
+    for (int i = 0; i < (int)LENGTHOF(indexes); i++) {
+        host_setup(0x02, REQUEST_CLEAR_FEATURE, 0 /*ENDPOINT_HALT*/, indexes[i], 0);
+        TEST_ASSERT_EQUAL_MEMORY(before+1, endpoints+1, sizeof(before)-sizeof(before[0]));
+        TEST_ASSERT_TRUE_MESSAGE(stalled(0, 1), "status stage not STALLed");
+        assert_ep0_stalled();
+        stall(0, 1);
+    }
+}
+
 // clearing a halt on EP0 must not touch the toggles of the control transfer
 // it arrives on: its status stage is still DATA1
 static void
@@ -1531,6 +1560,7 @@ main(void)
     RUN_TEST(test_clear_endpoint_halt_resets_the_endpoints_toggles);
     RUN_TEST(test_clear_endpoint_halt_restarts_bulk_in_at_data0);
     RUN_TEST(test_clear_endpoint_halt_of_an_endpoint_past_the_table_writes_nothing);
+    RUN_TEST(test_clear_endpoint_halt_of_the_wrong_direction_writes_nothing);
     RUN_TEST(test_clear_endpoint_halt_of_ep0_keeps_the_control_toggles);
     RUN_TEST(test_unsupported_standard_requests_are_stalled);
     RUN_TEST(test_unsupported_class_and_vendor_requests_are_stalled);
