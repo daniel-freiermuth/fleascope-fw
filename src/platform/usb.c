@@ -50,6 +50,7 @@ static struct endpoint {
 byte bulk_in_ep;
 byte bulk_out_ep;
 byte int_ep;
+static byte interfaces;  // the configuration's interfaces, numbered from 0
 
 #if SODEBUG
 volatile bool usb_in_isr;
@@ -84,9 +85,18 @@ parse_configuration(const byte *configuration, int size)
 {
     int i;
 
-    // extract the bulk endpoint information
+    interfaces = 0;
+
+    // extract the interface and bulk endpoint information
     for (i = 0; i < size; i += configuration[i]) {
-        if (configuration[i+1] == ENDPOINT_DESCRIPTOR) {
+        if (configuration[i+1] == INTERFACE_DESCRIPTOR) {
+            // interfaces are numbered from 0 (USB 2.0 9.6.5), each with only
+            // alternate setting 0: SET_INTERFACE is not supported, so 0 is
+            // the one GET_INTERFACE answers
+            assert(configuration[i+2] == interfaces);
+            assert(! configuration[i+3]);
+            interfaces++;
+        } else if (configuration[i+1] == ENDPOINT_DESCRIPTOR) {
             if (configuration[i+3] == BULK_ATTRIBUTES) {
                 if (configuration[i+2] & 0x80) {
                     bulk_in_ep = endpoint_from_descriptor(configuration+i);
@@ -103,6 +113,8 @@ parse_configuration(const byte *configuration, int size)
 }
 
 // *** device ***
+
+static byte configuration_value;  // set by SET_CONFIGURATION; 0: not configured
 
 static const byte *device_descriptor;
 static int device_descriptor_length;
@@ -142,6 +154,7 @@ usb_device_default(void)
 {
     // default to address 0 on reset
     U1ADDR = (uint8)0;
+    configuration_value = 0;
 
     // enable usb device mode
     U1CON |= _U1CON_PPBRST_MASK;
@@ -387,6 +400,7 @@ handle_standard_request(int endpoint, const struct setup *setup, uint16 length)
     int endpoint2;
 
     value = TF_LITTLE(setup->value);
+    index = TF_LITTLE(setup->index);
     if (setup->request == REQUEST_GET_DESCRIPTOR) {
         if (! handle_get_descriptor(endpoint, value, length)) {
             stall_ep0();
@@ -408,7 +422,6 @@ handle_standard_request(int endpoint, const struct setup *setup, uint16 length)
         // (ENDPOINT_HALT is 0), and wIndex is the host's: only an endpoint
         // this device has, number and direction; anything else is a Request
         // Error (USB 2.0 9.4.1)
-        index = TF_LITTLE(setup->index);
         endpoint2 = index & 0x0f;
         if (setup->requesttype != 0x02 || value || length ||
             (index != 0x00 && index != 0x80 && index != (0x80|bulk_in_ep) &&
@@ -436,18 +449,36 @@ handle_standard_request(int endpoint, const struct setup *setup, uint16 length)
             stall_ep0();
             return;
         }
+        configuration_value = (byte)value;
         reset_toggles();
     } else if (setup->request == REQUEST_GET_CONFIGURATION) {
+        // 0 until the device is configured, and again after
+        // SET_CONFIGURATION(0) or a bus reset (USB 2.0 9.4.2)
         endpoints[endpoint].data_pid = TOKEN_IN;
 
         endpoints[endpoint].data_length = 1;
-        endpoints[endpoint].data_buffer[0] = 1;
+        endpoints[endpoint].data_buffer[0] = configuration_value;
+
+        start_control_in(endpoint);
+        return;
+    } else if (setup->request == REQUEST_GET_INTERFACE) {
+        // only in the configured state and of an interface the configuration
+        // has; anything else is a Request Error (USB 2.0 9.4.4)
+        if (setup->requesttype != 0x81 || value || ! length || ! configuration_value || index >= interfaces) {
+            stall_ep0();
+            return;
+        }
+        endpoints[endpoint].data_pid = TOKEN_IN;
+
+        // every interface has only alternate setting 0
+        endpoints[endpoint].data_length = 1;
+        endpoints[endpoint].data_buffer[0] = 0;
 
         start_control_in(endpoint);
         return;
     } else {
-        // SET_FEATURE, SET_DESCRIPTOR, GET_INTERFACE, SET_INTERFACE,
-        // SYNCH_FRAME: none is supported
+        // SET_FEATURE, SET_DESCRIPTOR, SET_INTERFACE, SYNCH_FRAME: none is
+        // supported
         stall_ep0();
         return;
     }

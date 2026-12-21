@@ -61,6 +61,15 @@ All notable changes to the firmware are documented here.
   characters. Line editing and its echo are unchanged.
 
 ### Fixed
+- **USB: GET_CONFIGURATION and GET_INTERFACE follow the device's state.** GET_CONFIGURATION
+  always answered 1, also before SET_CONFIGURATION(1), after SET_CONFIGURATION(0) and after a
+  bus reset; it now answers 0 when the device is not configured (USB 2.0 9.4.2).
+  GET_INTERFACE was STALLed in every state; in the configured state it now answers alternate
+  setting 0 for interface 0 or 1, and is still STALLed for any other interface or when the
+  device is not configured (USB 2.0 9.4.4), as USB-IF Chapter 9 tests expect. Covered by
+  `test_get_configuration_follows_set_configuration`,
+  `test_get_interface_of_a_configured_interface_is_alternate_0` and
+  `test_get_interface_of_no_interface_or_unconfigured_is_stalled` in `test/unit/test_usb.c`.
 - **`digital_stream` stops with `overrun` instead of sending samples after a gap.** With a
   `us_per_sample` period, a sample whose period ended while a packet was being sent is taken
   late, when the send returns; when the send took longer than another period (the host or the
