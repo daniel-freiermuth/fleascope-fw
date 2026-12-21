@@ -59,7 +59,6 @@ typedef unsigned int uint;
 #include "terminal.h"
 #include "timer.h"
 #include "util.h"
-#include "adc.h"
 #include "led.h"
 #include "params.h"
 

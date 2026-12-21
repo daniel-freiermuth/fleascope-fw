@@ -195,9 +195,6 @@ main(void)  // NOLINT(misc-use-internal-linkage): we're called directly by start
     delay(20);
     splx(x);
 
-    // initialize adc
-    adc_initialize();
-
     // initialize scope
     scope_initialize();
 

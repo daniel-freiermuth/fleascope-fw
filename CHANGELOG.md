@@ -147,6 +147,11 @@ All notable changes to the firmware are documented here.
   `adc_num_channel` and the `ReadADC10` macro go with it. Those pins are digital
   (`ANSELE`/`ANSELG` cleared); the scope and stream captures on dedicated ADC0–4 keep the ADC
   clock and timing setup from `adc_initialize()`.
+- `src/platform/adc.c` and `adc.h`: `scope_initialize()` now sets the ADC clock source,
+  divider and warm-up count itself, while the ADC is off. Gone with the module are
+  `adc_initialize()`'s settings for the unused shared ADC7 (`ADCCON1.SELRES`,
+  `ADCCON2.SAMC`, `ADCCON2.ADCDIV`) and its boot-time power-on and reference wait, which
+  `scope_initialize()` undid and repeated right after.
 - The unused pin qualifiers: `pin_declare`, `pin_set` and `pin_get` lose their `pin_qual`
   argument (every caller passed 0), and with it the inverted, open-drain and debounced paths,
   `enum pin_qual`, `pin_get_digital_debounced()` and the debounce history that
