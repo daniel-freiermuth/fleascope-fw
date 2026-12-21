@@ -102,10 +102,19 @@ gpl(void)
     return 0;
 }
 
+// runs once, the next time interrupts are enabled: an interrupt that was
+// pending while the code under test ran at splx(5)
+static void (*on_unmask)(void);
+
 int
 splx(int level)
 {
-    (void)level;
+    void (*isr)(void) = on_unmask;
+
+    if (! level && isr) {
+        on_unmask = NULL;
+        isr();
+    }
     return 0;
 }
 
@@ -1206,6 +1215,73 @@ test_set_configuration_0_detaches_cdcacm(void)
     TEST_ASSERT_EQUAL_UINT32(count+1, cdcacm_attached_count);
 }
 
+// output printed while cdcacm has no reader, after SET_CONFIGURATION(0) and
+// after a SET_CONFIGURATION(1) the host has not sent a packet since, is lost:
+// terminal_print(), the path of every printf(), must count it in
+// cdcacm_dropped(), which stream relies on to stop instead of sending samples
+// after an unmarked gap
+static void
+test_print_without_a_reader_is_counted_as_dropped(void)
+{
+    static const byte command[1] = { '\r' };
+    static const byte samples[PACKET_SIZE] = { 0 };
+    uint32 before;
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+    host_out(bulk_out_ep, command, sizeof(command));
+    before = cdcacm_dropped();
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 0, 0, 0);
+    status_stage_in();
+    terminal_print(samples, sizeof(samples));
+    TEST_ASSERT_EQUAL_UINT32(before+1, cdcacm_dropped());
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+    terminal_print(samples, sizeof(samples));
+    TEST_ASSERT_EQUAL_UINT32(before+2, cdcacm_dropped());
+    TEST_ASSERT_FALSE_MESSAGE(armed(bulk_in_ep, 1), "printed before the host sent a packet");
+
+    host_reset();
+    terminal_print(samples, sizeof(samples));
+    TEST_ASSERT_EQUAL_UINT32(before+3, cdcacm_dropped());
+}
+
+// a bus reset while a print waits for space in the full bulk-IN ring wipes
+// the ring: that print is lost as well, and counted, instead of going out
+// first after the host configures the device again
+static void
+test_print_waiting_for_space_across_a_bus_reset_is_dropped(void)
+{
+    static const byte command[1] = { '\r' };
+    byte samples[PACKET_SIZE];
+    uint32 before;
+    int i;
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+    host_out(bulk_out_ep, command, sizeof(command));
+    before = cdcacm_dropped();
+
+    // fill the ring; the host reads nothing
+    for (i = 0; i < 4; i++) {
+        memset(samples, 'a'+i, sizeof(samples));
+        terminal_print(samples, sizeof(samples));
+    }
+    TEST_ASSERT_EQUAL_UINT32(before, cdcacm_dropped());
+
+    memset(samples, 'Z', sizeof(samples));
+    on_unmask = host_reset;
+    terminal_print(samples, sizeof(samples));
+    TEST_ASSERT_NULL_MESSAGE(on_unmask, "the print did not wait for space");
+    TEST_ASSERT_EQUAL_UINT32(before+1, cdcacm_dropped());
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+    TEST_ASSERT_FALSE_MESSAGE(armed(bulk_in_ep, 1), "a print from before the reset went out");
+}
+
 // SET_CONFIGURATION of a configuration the device does not have is STALLed
 // and leaves cdcacm attached as it was
 static void
@@ -1262,5 +1338,7 @@ main(void)
     RUN_TEST(test_setup_right_after_a_rejection_is_taken);
     RUN_TEST(test_set_configuration_0_detaches_cdcacm);
     RUN_TEST(test_set_configuration_of_an_unknown_configuration_keeps_cdcacm);
+    RUN_TEST(test_print_without_a_reader_is_counted_as_dropped);
+    RUN_TEST(test_print_waiting_for_space_across_a_bus_reset_is_dropped);
     return UNITY_END();
 }

@@ -72,9 +72,8 @@ terminal_print(const byte *buffer, int length)
 
     led_unknown_progress();
 
-    if (cdcacm_attached && cdcacm_active) {
-        cdcacm_print(buffer, length);
-    }
+    // cdcacm drops it without a reader, and counts the loss
+    cdcacm_print(buffer, length);
 }
 
 // *** line editor ***
