@@ -335,6 +335,40 @@ handle_get_descriptor(int endpoint, uint16 value, uint16 length)
     return true;
 }
 
+// configuring the device (SET_CONFIGURATION, to 0 or 1) restarts every
+// endpoint but EP0 at DATA0, as it does the host's (USB 2.0 9.1.1.5, 9.4.5):
+// packets already armed are re-toggled in the order the controller takes
+// them, DATA0 first
+static
+void
+reset_toggles(void)
+{
+    int i;
+    int tx;
+    int flags;
+    int toggle;
+    int endpoint;
+    volatile struct bdt *bdt;
+
+    for (endpoint = 1; endpoint < ENDPOINTS; endpoint++) {
+        for (tx = 0; tx < 2; tx++) {
+            endpoints[endpoint].toggle[tx] = 0;
+
+            // the next bdt entry first, then the other ping-pong entry
+            toggle = 0;
+            for (i = 0; i < 2; i++) {
+                bdt = MYBDT(endpoint, tx, endpoints[endpoint].bdtodd[tx] ^ i);
+                flags = TF_LITTLE(bdt->flags);
+                if (! (flags & BD_FLAGS_OWN)) {
+                    break;
+                }
+                bdt->flags = TF_LITTLE((flags & ~BD_FLAGS_DATA)|toggle);
+                toggle = BD_FLAGS_DATA;
+            }
+        }
+    }
+}
+
 // handle a standard (not class or vendor) SETUP request on EP0
 static
 void
@@ -390,6 +424,7 @@ handle_standard_request(int endpoint, const struct setup *setup, uint16 length)
             stall_ep0();
             return;
         }
+        reset_toggles();
     } else if (setup->request == REQUEST_GET_CONFIGURATION) {
         endpoints[endpoint].data_pid = TOKEN_IN;
 

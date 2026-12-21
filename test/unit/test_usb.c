@@ -3,7 +3,8 @@
 // (src/platform/usb.c), the only code between the host and every reply:
 // splitting a data stage into packets, truncating it to wLength, ending it
 // with a zero-length packet (0b2bb72), OUT data stages, SET_ADDRESS timing,
-// data toggles, SET_CONFIGURATION, bus reset, the hostname and serial
+// data toggles, SET_CONFIGURATION and the bulk data toggles it restarts,
+// bus reset, the hostname and serial
 // number patched into the '@' and '#' string descriptor templates, class
 // and vendor data stages kept inside EP0's data_buffer whatever wLength the
 // host sends, and the STALL of a standard request the device does not
@@ -1282,6 +1283,62 @@ test_print_waiting_for_space_across_a_bus_reset_is_dropped(void)
     TEST_ASSERT_FALSE_MESSAGE(armed(bulk_in_ep, 1), "a print from before the reset went out");
 }
 
+// configuring the device restarts the bulk endpoints at DATA0 (USB 2.0
+// 9.1.1.5, 9.4.5), as the host does: after a detach and re-attach the
+// host's first bulk OUT packet is DATA0, and the device must take it
+static void
+test_set_configuration_restarts_bulk_out_at_data0(void)
+{
+    static const byte command[1] = { '\r' };
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+    TEST_ASSERT_FALSE(host_out(bulk_out_ep, command, sizeof(command)));
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 0, 0, 0);
+    status_stage_in();
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+
+    TEST_ASSERT_FALSE_MESSAGE(host_out(bulk_out_ep, command, sizeof(command)), "first bulk OUT after SET_CONFIGURATION armed with DATA1");
+    TEST_ASSERT_EQUAL_INT(2, receive_calls);
+    TEST_ASSERT_TRUE_MESSAGE(host_out(bulk_out_ep, command, sizeof(command)), "bulk OUT toggles do not alternate");
+}
+
+// a host that sends SET_CONFIGURATION(1) again (libusb's set_configuration
+// of the active configuration) restarts at DATA0 too: bulk IN packets armed
+// before it go out as DATA0 and then DATA1
+static void
+test_set_configuration_again_restarts_bulk_in_at_data0(void)
+{
+    static const byte command[1] = { '\r' };
+    byte line[PACKET_SIZE+3];
+    struct packet packet;
+
+    memset(line, 'x', sizeof(line));
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+    // cdcacm prints only once the host has sent a packet
+    host_out(bulk_out_ep, command, sizeof(command));
+    cdcacm_print(line, 1);
+    host_in(bulk_in_ep, &packet);
+    TEST_ASSERT_FALSE(packet.data1);
+
+    // two packets armed, DATA1 and DATA0
+    cdcacm_print(line, sizeof(line));
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+
+    host_in(bulk_in_ep, &packet);
+    TEST_ASSERT_EQUAL_INT(PACKET_SIZE, packet.length);
+    TEST_ASSERT_FALSE_MESSAGE(packet.data1, "first bulk IN after SET_CONFIGURATION sent as DATA1");
+    host_in(bulk_in_ep, &packet);
+    TEST_ASSERT_EQUAL_INT(3, packet.length);
+    TEST_ASSERT_TRUE_MESSAGE(packet.data1, "bulk IN toggles do not alternate");
+}
+
 // SET_CONFIGURATION of a configuration the device does not have is STALLed
 // and leaves cdcacm attached as it was
 static void
@@ -1337,6 +1394,8 @@ main(void)
     RUN_TEST(test_unsupported_standard_requests_are_stalled);
     RUN_TEST(test_setup_right_after_a_rejection_is_taken);
     RUN_TEST(test_set_configuration_0_detaches_cdcacm);
+    RUN_TEST(test_set_configuration_restarts_bulk_out_at_data0);
+    RUN_TEST(test_set_configuration_again_restarts_bulk_in_at_data0);
     RUN_TEST(test_set_configuration_of_an_unknown_configuration_keeps_cdcacm);
     RUN_TEST(test_print_without_a_reader_is_counted_as_dropped);
     RUN_TEST(test_print_waiting_for_space_across_a_bus_reset_is_dropped);
