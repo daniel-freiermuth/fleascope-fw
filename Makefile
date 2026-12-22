@@ -2,7 +2,8 @@
 #
 #   make                  build out/pic32.X.production.{elf,hex,map}
 #   make fetch-dfp        download the pinned PIC32MK-GP device pack
-#   make test             host unit tests (Unity, test/unit/test_*.c)
+#   make test             host unit tests (Unity, test/unit/test_*.c) and the
+#                         version check of docs/commands.md
 #   make lint             clang-tidy and cppcheck over the firmware sources
 #   make clean
 #
@@ -77,7 +78,7 @@ LDFLAGS := -mprocessor=$(PROCESSOR) -mdfp="$(DFP_DIR)" \
            -Wl,--fatal-warnings \
            -Wl,-Map=$(TARGET).map,--memorysummary,$(BUILD_DIR)/memoryfile.xml
 
-.PHONY: all clean fetch-dfp check-dfp test unit-test lint tidy cppcheck FORCE
+.PHONY: all clean fetch-dfp check-dfp test unit-test doc-check lint tidy cppcheck FORCE
 # a .hex that failed normalization or the upgrade check must not look up to date
 .DELETE_ON_ERROR:
 all: $(TARGET).hex
@@ -252,10 +253,27 @@ $(HOST_DIR)/test_usb: HOST_LDFLAGS := -no-pie
 # past the table traps instead of corrupting the statics that follow it
 $(HOST_DIR)/test_usb: private HOST_CFLAGS += -fsanitize=bounds -fsanitize-trap=bounds
 
-test: unit-test
+test: unit-test doc-check
 
 unit-test: $(UNIT_BINS)
 	@set -e; for t in $^; do $$t; done
+
+# docs/commands.md quotes the `ver` reply and the welcome banner for host
+# authors: both must show src/main.h's VERSION, and no other version may
+# appear in such a reply.
+doc-check:
+	@v=$$(sed -n 's/^#define VERSION *"\(.*\)"$$/\1/p' src/main.h); \
+	  test -n "$$v" || { echo "no VERSION in src/main.h" >&2; exit 1; }; \
+	  ok=0; \
+	  grep -qF "$$v (checksum 0x" docs/commands.md || \
+	    { echo "docs/commands.md: no \`ver\` reply \"$$v (checksum 0x...)\"" >&2; ok=1; }; \
+	  grep -qF "firmware v$$v!" docs/commands.md || \
+	    { echo "docs/commands.md: no banner \"... firmware v$$v!\"" >&2; ok=1; }; \
+	  if grep -nE '[0-9]+\.[0-9]+\.[0-9]+[^ ]* \(checksum 0x|firmware v[0-9]' docs/commands.md | \
+	       grep -vF -e "$$v (checksum 0x" -e "firmware v$$v!" >&2; then \
+	    echo "docs/commands.md: the replies above do not show VERSION $$v (src/main.h)" >&2; ok=1; \
+	  fi; \
+	  exit $$ok
 
 clean:
 	rm -rf $(BUILD_DIR)
