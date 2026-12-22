@@ -480,6 +480,16 @@ test_analog_burst(void)
     burst(0, 1, 0);
     TEST_ASSERT_EQUAL_INT(1005, scope_analog_crossing(adc, RING, 900, 1005, 1200, SEARCH, 2048, true));
     TEST_ASSERT_EQUAL_INT(1200, scope_analog_crossing(adc, RING, 900, -1, 1200, SEARCH, 2048, true));
+
+    // review: positions count whole Timer3 periods, so a crossing stamped just after arming at
+    // position 1000 (armed 999) converts to a sample up to INTERLEAVE-1 before it.  With no
+    // crossing recorded, the trigger must still lie after armed (scope() needs trigger >= lowest,
+    // and armed can equal lowest), not before it.
+    TEST_ASSERT_EQUAL_INT(997, scope_stamp_sample(1000, 3, 0, 33));
+    TEST_ASSERT_EQUAL_INT(1000, scope_analog_crossing(adc, RING, 999, scope_stamp_sample(1000, 3, 0, 33), 1010,
+                                                      SEARCH, 2048, true));
+    burst(0, RING, 1);  // already at or above the level throughout
+    TEST_ASSERT_EQUAL_INT(1000, scope_analog_crossing(adc, RING, 999, 997, 1010, SEARCH, 2048, true));
 }
 
 // nothing happens: the wait ends only by stop()
