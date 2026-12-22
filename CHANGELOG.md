@@ -83,6 +83,16 @@ All notable changes to the firmware are documented here.
   `test_get_configuration_follows_set_configuration`,
   `test_get_interface_of_a_configured_interface_is_alternate_0` and
   `test_get_interface_of_no_interface_or_unconfigured_is_stalled` in `test/unit/test_usb.c`.
+- **USB: GET_STATUS is STALLed for a recipient the device does not have.** It answered
+  {0, 0} for any recipient, wValue and wIndex, also for interfaces and endpoints the device
+  does not have and for the bulk and interrupt endpoints and the interfaces before
+  SET_CONFIGURATION(1). It now answers only for the device, an interface of the configuration
+  or a bulk or interrupt endpoint once configured, and EP0 in either direction, with wValue 0;
+  anything else is a Request Error (USB 2.0 9.4.5). GET_CONFIGURATION is STALLed unless its
+  recipient is the device. Both now send no more than wLength, and no data stage for wLength
+  0. Covered by `test_get_status_*`, `test_get_configuration_with_wlength_0_has_no_data_stage`
+  and the GET_STATUS and GET_CONFIGURATION rows of `test_unsupported_standard_requests_are_stalled`
+  in `test/unit/test_usb.c`.
 - **`digital_stream` stops with `overrun` instead of sending samples after a gap.** With a
   `us_per_sample` period, a sample whose period ended while a packet was being sent is taken
   late, when the send returns; when the send took longer than another period (the host or the

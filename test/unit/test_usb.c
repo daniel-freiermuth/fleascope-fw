@@ -6,7 +6,8 @@
 // data toggles, SET_CONFIGURATION and the bulk data toggles it restarts,
 // SET_FEATURE(ENDPOINT_HALT), the STALLs of a halted endpoint and
 // CLEAR_FEATURE and SET_CONFIGURATION ending them,
-// GET_CONFIGURATION and GET_INTERFACE in and out of the configured state,
+// GET_CONFIGURATION, GET_INTERFACE and GET_STATUS in and out of the
+// configured state, the recipients GET_STATUS takes and its wLength,
 // bus reset, the hostname and serial
 // number patched into the '@' and '#' string descriptor templates, class
 // and vendor data stages kept inside EP0's data_buffer whatever wLength the
@@ -1285,6 +1286,14 @@ static const struct setup rejected[] = {
     { 0x80, REQUEST_GET_DESCRIPTOR, STRING_DESCRIPTOR << 8 | 4 /*one past the last*/, 0, 255 },
     { 0x80, REQUEST_GET_DESCRIPTOR, STRING_DESCRIPTOR << 8 | 0xee, 0, 255 },
     { 0x81, REQUEST_GET_INTERFACE, 0, 0, 1 /*not configured*/ },
+    { 0x81, REQUEST_GET_STATUS, 0, 0, 2 /*not configured*/ },
+    { 0x82, REQUEST_GET_STATUS, 0, 0x82, 2 /*not configured*/ },
+    { 0x82, REQUEST_GET_STATUS, 0, 0x03, 2 /*not configured*/ },
+    { 0x80, REQUEST_GET_STATUS, 1 /*wValue not 0*/, 0, 2 },
+    { 0x80, REQUEST_GET_STATUS, 0, 1 /*device wIndex not 0*/, 2 },
+    { 0x83, REQUEST_GET_STATUS, 0, 0, 2 /*other recipient*/ },
+    { 0x81, REQUEST_GET_CONFIGURATION, 0, 0, 1 /*of an interface*/ },
+    { 0x82, REQUEST_GET_CONFIGURATION, 0, 0x82, 1 /*of an endpoint*/ },
     { 0x82, REQUEST_SYNCH_FRAME, 0, 0x81, 2 },
     // an OUT data stage: its first OUT token is STALLed
     { 0x00, REQUEST_SET_DESCRIPTOR, DEVICE_DESCRIPTOR << 8, 0, 18 },
@@ -1655,6 +1664,87 @@ test_get_interface_of_no_interface_or_unconfigured_is_stalled(void)
     assert_stalled_then_recovers(1);
 }
 
+// GET_CONFIGURATION with wLength 0 has no data stage: the transfer ends with
+// its IN status stage, and EP0 then answers in full
+static void
+test_get_configuration_with_wlength_0_has_no_data_stage(void)
+{
+    host_setup(0x80, REQUEST_GET_CONFIGURATION, 0, 0, 0);
+    TEST_ASSERT_FALSE_MESSAGE(endpoints[0].data_pid == TOKEN_IN, "data stage started for wLength 0");
+    status_stage_in();
+    TEST_ASSERT_TRUE(status_data1);
+
+    TEST_ASSERT_EQUAL_UINT8(0, get_configuration());
+}
+
+// ---- GET_STATUS (USB 2.0 9.4.5)
+
+// in the configured state GET_STATUS of the device, of either interface and
+// of every endpoint the device has answers {0, 0}; before it, of the device
+// and EP0 in either direction
+static void
+test_get_status_of_a_recipient_the_device_has_is_0(void)
+{
+    static const struct { byte requesttype; uint16 index; bool configured; } asked[] = {
+        { 0x80, 0, false }, { 0x82, 0x00, false }, { 0x82, 0x80, false },
+        { 0x80, 0, true }, { 0x81, 0, true }, { 0x81, 1, true },
+        { 0x82, 0x00, true }, { 0x82, 0x80, true }, { 0x82, 0x81, true },
+        { 0x82, 0x82, true }, { 0x82, 0x03, true },
+    };
+
+    for (int i = 0; i < (int)LENGTHOF(asked); i++) {
+        if (asked[i].configured && ! configuration_value) {
+            host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+            status_stage_in();
+        }
+        control_read(asked[i].requesttype, REQUEST_GET_STATUS, 0, asked[i].index, 2);
+        TEST_ASSERT_EQUAL_INT(2, nreply);
+        TEST_ASSERT_EQUAL_UINT8(0, reply[0]);
+        TEST_ASSERT_EQUAL_UINT8(0, reply[1]);
+        TEST_ASSERT_TRUE(packets[0].data1);
+        TEST_ASSERT_TRUE(status_data1);
+    }
+}
+
+// in the configured state GET_STATUS of an interface or endpoint the
+// configuration does not have, or of an endpoint in the direction it does
+// not have, is a Request Error
+static void
+test_get_status_of_no_interface_or_endpoint_is_stalled(void)
+{
+    static const struct { byte requesttype; uint16 index; } asked[] = {
+        { 0x81, 2 }, { 0x81, 0x100 },
+        { 0x82, 0x84 }, { 0x82, 0x05 }, { 0x82, 0x02 }, { 0x82, 0x83 }, { 0x82, 0x01 },
+        { 0x82, 0x0100|0x82 },
+    };
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+
+    for (int i = 0; i < (int)LENGTHOF(asked); i++) {
+        host_setup(asked[i].requesttype, REQUEST_GET_STATUS, 0, asked[i].index, 2);
+        assert_stalled_then_recovers(1);
+    }
+}
+
+// GET_STATUS sends no more than wLength: 1 byte for wLength 1, and no data
+// stage, only the IN status stage, for wLength 0
+static void
+test_get_status_is_cut_to_wlength(void)
+{
+    control_read(0x80, REQUEST_GET_STATUS, 0, 0, 1);
+    TEST_ASSERT_EQUAL_INT(1, nreply);
+    TEST_ASSERT_EQUAL_UINT8(0, reply[0]);
+
+    host_setup(0x80, REQUEST_GET_STATUS, 0, 0, 0);
+    TEST_ASSERT_FALSE_MESSAGE(endpoints[0].data_pid == TOKEN_IN, "data stage started for wLength 0");
+    status_stage_in();
+    TEST_ASSERT_TRUE(status_data1);
+
+    get_descriptor(DEVICE_DESCRIPTOR, 0, 18);
+    TEST_ASSERT_EQUAL_INT(18, nreply);
+}
+
 // ---- SET_FEATURE(ENDPOINT_HALT): required of every bulk and interrupt
 // endpoint (USB 2.0 9.4.5)
 
@@ -1902,6 +1992,10 @@ main(void)
     RUN_TEST(test_get_configuration_follows_set_configuration);
     RUN_TEST(test_get_interface_of_a_configured_interface_is_alternate_0);
     RUN_TEST(test_get_interface_of_no_interface_or_unconfigured_is_stalled);
+    RUN_TEST(test_get_configuration_with_wlength_0_has_no_data_stage);
+    RUN_TEST(test_get_status_of_a_recipient_the_device_has_is_0);
+    RUN_TEST(test_get_status_of_no_interface_or_endpoint_is_stalled);
+    RUN_TEST(test_get_status_is_cut_to_wlength);
     RUN_TEST(test_set_endpoint_halt_stalls_bulk_in_until_cleared);
     RUN_TEST(test_packet_armed_while_bulk_in_is_halted_is_stalled);
     RUN_TEST(test_set_endpoint_halt_stalls_bulk_out_until_cleared);
