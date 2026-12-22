@@ -782,7 +782,12 @@ usb_isr(void)
             // is this a standard command...
             if (! (setup->requesttype & 0x60)) {
                 handle_standard_request(endpoint, setup, length);
-            // otherwise, this is a class or vendor command
+            // otherwise, this is a class or vendor command; the interfaces
+            // it addresses exist only once the device is configured (USB
+            // 2.0 9.4.1), so until then it is a Request Error: STALL its
+            // data or status stage before the caller sees it
+            } else if (! configuration_value) {
+                stall_ep0();
             } else {
                 if (setup->requesttype & 0x80/*in*/) {
                     // host wants to receive data, get it from our caller!

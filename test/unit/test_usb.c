@@ -11,8 +11,9 @@
 // bus reset, the hostname and serial
 // number patched into the '@' and '#' string descriptor templates, class
 // and vendor data stages kept inside EP0's data_buffer whatever wLength the
-// host sends, and the STALL of a standard, class or vendor request the
-// device does not support; and the byte count of a bulk OUT packet that
+// host sends, the STALL of a standard, class or vendor request the
+// device does not support and of every class or vendor request before the
+// device is configured; and the byte count of a bulk OUT packet that
 // usb_isr() hands to cdcacm.
 //
 // usb.c is compiled into this test with the USB controller simulated. The
@@ -371,6 +372,17 @@ get_descriptor(byte type, byte index, uint16 length)
     control_read(0x80, REQUEST_GET_DESCRIPTOR, (uint16)(type << 8 | index), 0, length);
 }
 
+// the host enumerates the device: SET_ADDRESS, then SET_CONFIGURATION(1);
+// class requests go to an interface, which exists only from then on
+static void
+configure(void)
+{
+    host_setup(0x00, REQUEST_SET_ADDRESS, 23, 0, 0);
+    status_stage_in();
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+}
+
 // ---- the class callback cdcacm registered, recorded
 
 static usb_control_cbfn cdcacm_control;
@@ -543,6 +555,7 @@ test_set_line_coding_reaches_cdcacm_after_its_data_stage(void)
 {
     static const byte coding[7] = { 0x00, 0xc2, 0x01, 0x00, 1, 2, 7 };  // 115200 2 stop even 7 bit
 
+    configure();
     host_setup(0x21, 0x20 /*SET_LINE_CODING*/, 0, 0, sizeof(coding));
     TEST_ASSERT_EQUAL_INT(0, control_calls);
     TEST_ASSERT_FALSE(armed(0, 1));
@@ -571,6 +584,7 @@ test_out_data_stage_over_two_packets_is_handed_over_whole(void)
         command[i] = (byte)(i+1);
     }
 
+    configure();
     host_setup(0x21, 0x00 /*SEND_ENCAPSULATED_COMMAND*/, 0, 0, sizeof(command));
     TEST_ASSERT_TRUE(host_out(0, command, PACKET_SIZE));  // DATA1
     TEST_ASSERT_EQUAL_INT(0, control_calls);
@@ -766,6 +780,7 @@ test_class_out_data_up_to_the_buffer_reaches_the_callback(void)
     for (int i = 0; i < (int)sizeof(command); i++) {
         command[i] = (byte)(i+1);
     }
+    configure();
     save_other_endpoints();
 
     host_setup(0x21, 0x00 /*SEND_ENCAPSULATED_COMMAND*/, 0, 0, sizeof(command));
@@ -791,6 +806,7 @@ test_class_out_longer_than_the_buffer_is_dropped(void)
     byte command[255];
 
     memset(command, 0xee, sizeof(command));
+    configure();
     save_other_endpoints();
 
     host_setup(0x21, 0x00 /*SEND_ENCAPSULATED_COMMAND*/, 0, 0, sizeof(command));
@@ -820,6 +836,7 @@ test_class_out_shorter_than_a_packet_is_armed_for_wlength(void)
 {
     static const byte command[10] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
 
+    configure();
     save_other_endpoints();
 
     host_setup(0x21, 0x00 /*SEND_ENCAPSULATED_COMMAND*/, 0, 0, sizeof(command));
@@ -846,6 +863,7 @@ test_class_out_past_wlength_takes_wlength(void)
     for (int i = 0; i < (int)sizeof(command); i++) {
         command[i] = (byte)(i+1);
     }
+    configure();
     save_other_endpoints();
 
     host_setup(0x21, 0x00 /*SEND_ENCAPSULATED_COMMAND*/, 0, 0, 10);
@@ -875,6 +893,7 @@ test_class_out_packet_past_packetsize_counts_what_was_armed(void)
     for (int i = 0; i < (int)sizeof(command); i++) {
         command[i] = (byte)(i+1);
     }
+    configure();
     memset(endpoints[0].data_buffer, 0x55, sizeof(endpoints[0].data_buffer));  // a previous transfer's leftovers
     save_other_endpoints();
 
@@ -899,6 +918,7 @@ test_out_packet_in_place_of_a_setup_is_dropped(void)
     static const byte coding[7] = { 0x00, 0xc2, 0x01, 0x00, 1, 2, 7 };  // 115200 2 stop even 7 bit
     static const byte forged[SETUP_SIZE] = { 0x21, 0x22 /*SET_CONTROL_LINE_STATE*/, 3, 0, 0, 0, 0, 0 };
 
+    configure();
     host_setup(0x21, 0x20 /*SET_LINE_CODING*/, 0, 0, sizeof(coding));
     host_out(0, coding, sizeof(coding));
     status_stage_in();
@@ -926,6 +946,7 @@ test_set_line_coding_without_data_keeps_the_coding(void)
 {
     static const byte coding[7] = { 0x80, 0x25, 0x00, 0x00, 0, 1, 7 };  // 9600 7O1
 
+    configure();
     host_setup(0x21, 0x20 /*SET_LINE_CODING*/, 0, 0, sizeof(coding));
     host_out(0, coding, sizeof(coding));
     status_stage_in();
@@ -949,6 +970,7 @@ test_set_line_coding_shorter_than_a_coding_keeps_the_coding(void)
     static const byte coding[7] = { 0x00, 0x4b, 0x00, 0x00, 0, 2, 8 };  // 19200 8E1
     static const byte partial[3] = { 0x00, 0xc2, 0x01 };
 
+    configure();
     host_setup(0x21, 0x20 /*SET_LINE_CODING*/, 0, 0, sizeof(coding));
     host_out(0, coding, sizeof(coding));
     status_stage_in();
@@ -970,6 +992,7 @@ test_set_line_coding_shorter_than_a_coding_keeps_the_coding(void)
 static void
 test_get_line_coding_with_wlength_0_has_no_data_stage(void)
 {
+    configure();
     host_setup(0xa1, 0x21 /*GET_LINE_CODING*/, 0, 0, 0);
     TEST_ASSERT_EQUAL_INT(1, control_calls);
     status_stage_in();
@@ -986,6 +1009,7 @@ test_get_line_coding_longer_than_a_coding_replies_only_the_coding(void)
 {
     static const byte coding[7] = { 0x00, 0x4b, 0x00, 0x00, 0, 2, 8 };  // 19200 8E1
 
+    configure();
     host_setup(0x21, 0x20 /*SET_LINE_CODING*/, 0, 0, sizeof(coding));
     host_out(0, coding, sizeof(coding));
     status_stage_in();
@@ -1002,6 +1026,7 @@ test_get_line_coding_shorter_than_a_coding_replies_its_start(void)
 {
     static const byte coding[7] = { 0x00, 0x4b, 0x00, 0x00, 0, 2, 8 };  // 19200 8E1
 
+    configure();
     host_setup(0x21, 0x20 /*SET_LINE_CODING*/, 0, 0, sizeof(coding));
     host_out(0, coding, sizeof(coding));
     status_stage_in();
@@ -1020,6 +1045,7 @@ test_class_in_longer_than_the_buffer_stays_in_it(void)
 {
     static const byte zeros[sizeof(endpoints[0].data_buffer)];
 
+    configure();
     save_other_endpoints();
     memset(endpoints[0].data_buffer, 0x55, sizeof(endpoints[0].data_buffer));  // a previous transfer's leftovers
 
@@ -1043,6 +1069,7 @@ test_get_encapsulated_response_past_a_packet_is_cleared(void)
 {
     static const byte zeros[PACKET_SIZE+1];
 
+    configure();
     memset(endpoints[0].data_buffer, 0x55, sizeof(endpoints[0].data_buffer));  // a previous transfer's leftovers
 
     control_read(0xa1, 0x01 /*GET_ENCAPSULATED_RESPONSE*/, 0, 0, PACKET_SIZE+1);
@@ -1361,6 +1388,7 @@ test_unsupported_class_and_vendor_requests_are_stalled(void)
 {
     const struct setup *s;
 
+    configure();
     for (int i = 0; i < (int)LENGTHOF(rejected_by_cdcacm); i++) {
         s = &rejected_by_cdcacm[i];
         control_calls = 0;
@@ -1386,6 +1414,7 @@ test_unsupported_out_requests_with_data_stall_their_status_stage(void)
     };
     const struct setup *s;
 
+    configure();
     for (int i = 0; i < (int)LENGTHOF(out); i++) {
         s = &out[i];
         control_calls = 0;
@@ -1402,6 +1431,64 @@ test_unsupported_out_requests_with_data_stall_their_status_stage(void)
     control_read(0xa1, 0x21 /*GET_LINE_CODING*/, 0, 0, 7);
     TEST_ASSERT_EQUAL_INT(7, nreply);
     TEST_ASSERT_NOT_EQUAL(0, memcmp(data, reply, 7));
+}
+
+// a class or vendor request before the device is configured, after
+// SET_ADDRESS alone and after SET_CONFIGURATION(0), goes to an interface
+// that does not exist (USB 2.0 9.4.1): it is STALLed in the direction of its
+// next stage, an OUT data stage included, without reaching cdcacm, so the
+// line coding stays as it was, and EP0 then answers GET_DESCRIPTOR
+static void
+test_class_requests_unconfigured_are_stalled(void)
+{
+    static const byte coding[7] = { 0x00, 0x4b, 0x00, 0x00, 0, 2, 8 };  // 19200 8E1
+    static const struct setup unconfigured[] = {
+        { 0x21, 0x20 /*SET_LINE_CODING*/, 0, 0, 7 },
+        { 0x21, 0x20 /*SET_LINE_CODING, no data*/, 0, 0, 0 },
+        { 0xa1, 0x21 /*GET_LINE_CODING*/, 0, 0, 7 },
+        { 0x21, 0x22 /*SET_CONTROL_LINE_STATE*/, 3, 0, 0 },
+        { 0x21, 0x23 /*SEND_BREAK*/, 0, 0, 0 },
+        { 0x40, 0x01 /*vendor*/, 0, 0, 0 },
+    };
+    const struct setup *s;
+
+    // the coding to keep, set while configured
+    configure();
+    host_setup(0x21, 0x20 /*SET_LINE_CODING*/, 0, 0, sizeof(coding));
+    host_out(0, coding, sizeof(coding));
+    status_stage_in();
+
+    for (int pass = 0; pass < 2; pass++) {
+        if (! pass) {
+            // the address state after a bus reset and SET_ADDRESS alone
+            host_reset();
+            host_setup(0x00, REQUEST_SET_ADDRESS, 23, 0, 0);
+            status_stage_in();
+        } else {
+            configure();
+            host_setup(0x00, REQUEST_SET_CONFIGURATION, 0, 0, 0);
+            status_stage_in();
+        }
+        for (int i = 0; i < (int)LENGTHOF(unconfigured); i++) {
+            s = &unconfigured[i];
+            control_calls = 0;
+            host_setup(s->requesttype, s->request, s->value, s->index, s->length);
+            TEST_ASSERT_EQUAL_INT(0, control_calls);
+            // an OUT data stage is STALLed, not received
+            assert_stalled_then_recovers(! s->length || (s->requesttype & 0x80));
+            TEST_ASSERT_EQUAL_INT(0, control_calls);
+        }
+    }
+
+    // configured again, the class requests are answered, with the coding
+    // set before
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+    control_calls = 0;
+    control_read(0xa1, 0x21 /*GET_LINE_CODING*/, 0, 0, sizeof(coding));
+    TEST_ASSERT_EQUAL_INT(1, control_calls);
+    TEST_ASSERT_EQUAL_INT(sizeof(coding), nreply);
+    TEST_ASSERT_EQUAL_MEMORY(coding, reply, sizeof(coding));
 }
 
 // a SETUP right after a rejected one, before any token of its stages, is
@@ -1984,6 +2071,7 @@ main(void)
     RUN_TEST(test_unsupported_standard_requests_are_stalled);
     RUN_TEST(test_unsupported_class_and_vendor_requests_are_stalled);
     RUN_TEST(test_unsupported_out_requests_with_data_stall_their_status_stage);
+    RUN_TEST(test_class_requests_unconfigured_are_stalled);
     RUN_TEST(test_setup_right_after_a_rejection_is_taken);
     RUN_TEST(test_set_configuration_0_detaches_cdcacm);
     RUN_TEST(test_set_configuration_restarts_bulk_out_at_data0);
