@@ -44,8 +44,8 @@ scope_stamp_sample(int now, int timer, int stamp, int period_ticks)
 // The analog trigger sample for a crossing the comparator latched after the
 // recorded sample `armed`: the first crossing to `to` around the timestamp
 // `stamp` (a sample, or -1 if the crossing came too early to be stamped), or
-// after armed and up to `detected`; `stamp`, or `detected`, if the recorded
-// data show none (comparator and adc disagree near the level).
+// after armed and up to `detected`; `stamp` (but after armed), or `detected`,
+// if the recorded data show none (comparator and adc disagree near the level).
 // N.B. samples up to stamp+STAMP_SLACK (or detected+INTERLEAVE-1) must be in adc.
 static inline int
 scope_analog_crossing(const short *adc, int ring, int armed, int stamp, int detected, int search,
@@ -72,7 +72,12 @@ scope_analog_crossing(const short *adc, int ring, int armed, int stamp, int dete
     if (s >= 0) {
         return s;
     }
-    return stamp >= 0 ? stamp : detected;
+    // N.B. a stamp converts to up to INTERLEAVE-1 samples before the event (positions count whole
+    // periods), so before armed for a crossing right after arming; it came after armed
+    if (stamp >= 0) {
+        return stamp > armed ? stamp : armed+1;
+    }
+    return detected;
 }
 
 // ------------------------------------------------------------ digital wait
