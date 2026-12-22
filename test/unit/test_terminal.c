@@ -351,6 +351,57 @@ test_history_recall_after_mid_line_insert_shows_the_recalled_line(void)
     host_enters("ver");
 }
 
+// a line longer than the 71 characters the buffer holds is flagged, so the
+// command loop refuses it instead of running its truncated prefix
+static void
+test_over_long_line_is_flagged_overflowed(void)
+{
+    char text[81];
+
+    // 80 characters in two packets (a packet holds 64 bytes)
+    memset(text, 'a', 80);
+    text[40] = '\0';
+    TEST_ASSERT_TRUE(host_sends(text));
+    TEST_ASSERT_TRUE(host_sends(text));
+    text[40] = 'a';
+    text[80] = '\0';
+    TEST_ASSERT_FALSE(host_sends("\r"));
+    TEST_ASSERT_EQUAL_INT(1, lines);
+    TEST_ASSERT_TRUE(terminal_command_overflowed());
+    TEST_ASSERT_EQUAL_INT(BASIC_INPUT_LINE_SIZE-1, (int)strlen(line));
+    terminal_command_ack();
+    TEST_ASSERT_FALSE(terminal_command_overflowed());
+
+    // exactly 71 characters still fit and arrive intact
+    text[BASIC_INPUT_LINE_SIZE-1] = '\0';
+    TEST_ASSERT_TRUE(host_sends(text));
+    TEST_ASSERT_FALSE(host_sends("\r"));
+    TEST_ASSERT_EQUAL_INT(2, lines);
+    TEST_ASSERT_EQUAL_STRING(text, line);
+    TEST_ASSERT_FALSE(terminal_command_overflowed());
+    terminal_command_ack();
+}
+
+// dropped keys are not on the screen: once Backspace shortens the line, the
+// line the terminal shows is the one that runs
+static void
+test_over_long_line_edited_to_fit_runs(void)
+{
+    char text[41];
+
+    // 80 characters in two packets (a packet holds 64 bytes), 9 dropped
+    memset(text, 'a', 40);
+    text[40] = '\0';
+    TEST_ASSERT_TRUE(host_sends(text));
+    TEST_ASSERT_TRUE(host_sends(text));
+    TEST_ASSERT_TRUE(host_sends("\010\010\010"));
+    TEST_ASSERT_FALSE(host_sends("\r"));
+    TEST_ASSERT_EQUAL_INT(1, lines);
+    TEST_ASSERT_EQUAL_INT(BASIC_INPUT_LINE_SIZE-4, (int)strlen(line));
+    TEST_ASSERT_FALSE(terminal_command_overflowed());
+    terminal_command_ack();
+}
+
 int
 main(void)
 {
@@ -363,5 +414,7 @@ main(void)
     RUN_TEST(test_cursor_keys_after_mid_line_insert_show_the_line);
     RUN_TEST(test_ctrl_u_after_mid_line_insert_clears_the_line);
     RUN_TEST(test_history_recall_after_mid_line_insert_shows_the_recalled_line);
+    RUN_TEST(test_over_long_line_is_flagged_overflowed);
+    RUN_TEST(test_over_long_line_edited_to_fit_runs);
     return UNITY_END();
 }

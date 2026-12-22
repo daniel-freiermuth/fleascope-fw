@@ -210,6 +210,12 @@ terminal_command_ack(void)
 {
 }
 
+bool
+terminal_command_overflowed(void)
+{
+    return false;
+}
+
 void
 terminal_register(terminal_command_cbfn command_in, terminal_ctrlc_cbfn ctrlc)
 {

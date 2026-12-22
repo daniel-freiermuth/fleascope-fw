@@ -21,6 +21,9 @@ terminal_command_ack_discard(void);
 void
 terminal_command_error(int offset);
 
+bool
+terminal_command_overflowed(void);
+
 void
 terminal_poll(void);
 
