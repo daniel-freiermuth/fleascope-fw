@@ -1208,6 +1208,45 @@ test_clear_endpoint_halt_of_the_wrong_direction_writes_nothing(void)
     }
 }
 
+// until the device is configured, an endpoint other than EP0 is a Request
+// Error (USB 2.0 9.4.1): in the address state, after SET_ADDRESS alone and
+// again after SET_CONFIGURATION(0), CLEAR_FEATURE(ENDPOINT_HALT) of a bulk or
+// interrupt endpoint is STALLed and writes nothing, and of EP0 is acknowledged
+static void
+test_clear_endpoint_halt_of_an_endpoint_unconfigured_is_stalled(void)
+{
+    uint16 indexes[] = { bulk_out_ep, 0x80|bulk_in_ep, 0x80|int_ep };
+    struct endpoint before[ENDPOINTS];
+
+    host_setup(0x00, REQUEST_SET_ADDRESS, 23, 0, 0);
+    status_stage_in();
+
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass) {
+            host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+            status_stage_in();
+            host_setup(0x00, REQUEST_SET_CONFIGURATION, 0, 0, 0);
+            status_stage_in();
+        }
+        memcpy(before, endpoints, sizeof(before));
+        for (int i = 0; i < (int)LENGTHOF(indexes); i++) {
+            host_setup(0x02, REQUEST_CLEAR_FEATURE, 0 /*ENDPOINT_HALT*/, indexes[i], 0);
+            TEST_ASSERT_EQUAL_MEMORY(before+1, endpoints+1, sizeof(before)-sizeof(before[0]));
+            TEST_ASSERT_TRUE_MESSAGE(stalled(0, 1), "status stage not STALLed");
+            assert_ep0_stalled();
+            stall(0, 1);
+        }
+
+        host_setup(0x02, REQUEST_CLEAR_FEATURE, 0 /*ENDPOINT_HALT*/, 0x00, 0);
+        status_stage_in();
+        TEST_ASSERT_TRUE(status_data1);
+
+        // EP0 still answers
+        get_descriptor(DEVICE_DESCRIPTOR, 0, 8);
+        TEST_ASSERT_EQUAL_INT(8, nreply);
+    }
+}
+
 // clearing a halt on EP0 must not touch the toggles of the control transfer
 // it arrives on: its status stage is still DATA1
 static void
@@ -1851,6 +1890,7 @@ main(void)
     RUN_TEST(test_clear_endpoint_halt_of_an_endpoint_past_the_table_writes_nothing);
     RUN_TEST(test_clear_endpoint_halt_of_the_wrong_direction_writes_nothing);
     RUN_TEST(test_clear_endpoint_halt_of_ep0_keeps_the_control_toggles);
+    RUN_TEST(test_clear_endpoint_halt_of_an_endpoint_unconfigured_is_stalled);
     RUN_TEST(test_unsupported_standard_requests_are_stalled);
     RUN_TEST(test_unsupported_class_and_vendor_requests_are_stalled);
     RUN_TEST(test_unsupported_out_requests_with_data_stall_their_status_stage);

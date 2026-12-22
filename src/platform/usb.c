@@ -491,12 +491,14 @@ handle_standard_request(int endpoint, const struct setup *setup, uint16 length)
     } else if (setup->request == REQUEST_CLEAR_FEATURE) {
         // the only feature this device clears is an endpoint's halt
         // (ENDPOINT_HALT is 0), and wIndex is the host's: only an endpoint
-        // this device has, number and direction; anything else is a Request
+        // this device has, number and direction, and one other than EP0
+        // only once the device is configured; anything else is a Request
         // Error (USB 2.0 9.4.1)
         endpoint2 = index & 0x0f;
         if (setup->requesttype != 0x02 || value || length ||
             (index != 0x00 && index != 0x80 && index != (0x80|bulk_in_ep) &&
-             index != (0x80|int_ep) && index != bulk_out_ep)) {
+             index != (0x80|int_ep) && index != bulk_out_ep) ||
+            (endpoint2 && ! configuration_value)) {
             stall_ep0();
             return;
         }

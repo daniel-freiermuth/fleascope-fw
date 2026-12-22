@@ -176,6 +176,11 @@ All notable changes to the firmware are documented here.
   packet there could go out or be expected with the wrong toggle and be dropped as a
   duplicate. Only 0x00, 0x80, 0x81, 0x82 and 0x03 are now accepted. Covered by
   `test_clear_endpoint_halt_of_the_wrong_direction_writes_nothing` in `test/unit/test_usb.c`.
+- **USB: CLEAR_FEATURE(ENDPOINT_HALT) of a bulk or interrupt endpoint is STALLed until the
+  device is configured.** Before SET_CONFIGURATION(1), and again after SET_CONFIGURATION(0),
+  it was acknowledged and reset that endpoint's toggles; in the address state only EP0 is
+  accepted now (USB 2.0 9.4.1). Covered by
+  `test_clear_endpoint_halt_of_an_endpoint_unconfigured_is_stalled` in `test/unit/test_usb.c`.
 
 ### Removed
 - The `edit` argument of `terminal_command_ack()` in `src/platform/terminal.c`. It reprinted
