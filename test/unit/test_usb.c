@@ -548,6 +548,30 @@ test_set_address_takes_effect_after_its_status_stage(void)
     TEST_ASSERT_EQUAL_UINT32(23, U1ADDR);
 }
 
+// in the address state a new non-zero address replaces the old one, and
+// address 0 returns the device to the default state (USB 2.0 9.4.6)
+static void
+test_set_address_in_the_address_state_replaces_the_address(void)
+{
+    host_setup(0x00, REQUEST_SET_ADDRESS, 23, 0, 0);
+    status_stage_in();
+    TEST_ASSERT_EQUAL_UINT32(23, U1ADDR);
+
+    host_setup(0x00, REQUEST_SET_ADDRESS, 40, 0, 0);
+    TEST_ASSERT_EQUAL_UINT32(23, U1ADDR);
+    status_stage_in();
+    TEST_ASSERT_EQUAL_UINT32(40, U1ADDR);
+
+    host_setup(0x00, REQUEST_SET_ADDRESS, 0, 0, 0);
+    TEST_ASSERT_EQUAL_UINT32(40, U1ADDR);
+    status_stage_in();
+    TEST_ASSERT_EQUAL_UINT32(0, U1ADDR);
+
+    get_descriptor(DEVICE_DESCRIPTOR, 0, 18);
+    TEST_ASSERT_EQUAL_INT(18, nreply);
+    TEST_ASSERT_EQUAL_UINT32(0, U1ADDR);
+}
+
 // SET_LINE_CODING's 7 bytes reach cdcacm only after the OUT data stage, then
 // the device answers with an IN status stage; GET_LINE_CODING reads them back
 static void
@@ -2039,6 +2063,7 @@ main(void)
     RUN_TEST(test_wlength_shorter_than_the_descriptor_truncates_the_reply);
     RUN_TEST(test_data_toggles_restart_for_every_control_transfer);
     RUN_TEST(test_set_address_takes_effect_after_its_status_stage);
+    RUN_TEST(test_set_address_in_the_address_state_replaces_the_address);
     RUN_TEST(test_set_line_coding_reaches_cdcacm_after_its_data_stage);
     RUN_TEST(test_out_data_stage_over_two_packets_is_handed_over_whole);
     RUN_TEST(test_set_configuration_attaches_cdcacm);
