@@ -11,7 +11,8 @@ writing host software and for use in a terminal.
 ## The command line
 
 **Input.** A line ends with CR, LF, CRLF or LFCR and holds at most 71
-characters. Commands and keywords are lower case. Numbers are decimal or
+characters; a longer line is refused with the error caret at column 71
+instead of running. Commands and keywords are lower case. Numbers are decimal or
 `0x` hex with lower-case digits; spaces separate arguments. The line editor
 drops tabs and other control characters, so a tab does not separate.
 

@@ -7,6 +7,8 @@ static terminal_ctrlc_cbfn ctrlc_cbfn;
 
 static bool discard;
 static char command[BASIC_INPUT_LINE_SIZE];
+// a printable key was dropped because command was full: the line is refused
+static bool overflow;
 
 // this buffer holds the extra command characters provided by the inbound
 // transport beyond the end of the current comamnd.
@@ -182,6 +184,8 @@ static void
 delete_at_cursor(void)
 {
     memmove(command+cursor, command+cursor+1, sizeof(command)-(size_t)cursor-1);
+    // the dropped keys were never shown: the shortened line is what runs
+    overflow = false;
 }
 
 // recall the next non-empty history line, older for dir -1 and newer for
@@ -207,6 +211,7 @@ history_step(int dir)
         echo_cursor_home();
         echo_append(KEY_CLEAR);
         strcpy(command, history[hist_out]);
+        overflow = false;
 
         // reprint the line
         echo_append(command);
@@ -289,6 +294,8 @@ insert_keys(void)
                 command[cursor] = keys[i];
                 cursor++;
                 assert((size_t)cursor <= sizeof(command)-1);
+            } else {
+                overflow = true;
             }
         }
     }
@@ -319,6 +326,7 @@ accumulate(char c)
         echo_cursor_home();
         echo_append(KEY_CLEAR);
         command[0] = '\0';
+        overflow = false;
         ki = 0;
         return;
     }
@@ -415,7 +423,7 @@ terminal_receive(byte *buffer, int length)
                     echo_redraw(true);
                 }
 
-                if (strcmp(history[HISTWRAP(hist_in-1)], command) != 0) {
+                if (! overflow && strcmp(history[HISTWRAP(hist_in-1)], command) != 0) {
                     strcpy(history[hist_in], command);
                     hist_in = HISTWRAP(hist_in+1);
                 }
@@ -467,6 +475,7 @@ terminal_command_ack(void)
     hist_first = true;
 
     memset(command, 0, sizeof(command));
+    overflow = false;
     cursor = 0;
     echo_origin = cursor;
 
@@ -495,6 +504,14 @@ terminal_command_ack_discard(void)
 {
     discard = true;
     terminal_command_ack();
+}
+
+// whether the line handed to command_cbfn lost keys beyond
+// BASIC_INPUT_LINE_SIZE-1 characters; such a line must not run
+bool
+terminal_command_overflowed(void)
+{
+    return overflow;
 }
 
 // this function is called by upper level code in response to an

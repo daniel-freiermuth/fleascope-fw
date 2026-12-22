@@ -421,7 +421,12 @@ main_run(void)
         if (terminal_echo) {
             printf("\n");
         }
-        run(main_command);
+        if (terminal_command_overflowed()) {
+            // keys past the line buffer were dropped: refuse the line
+            terminal_command_error(BASIC_INPUT_LINE_SIZE-1);
+        } else {
+            run(main_command);
+        }
 
         if (first) {
             print_lines(help_about);
