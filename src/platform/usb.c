@@ -302,6 +302,45 @@ start_control_in(int endpoint)
     usb_device_enqueue(0, 1, endpoints[endpoint].data_buffer, MIN(endpoints[endpoint].data_length, endpoints[endpoint].packetsize));
 }
 
+// answer a standard IN request with the n bytes put in data_buffer, no more
+// than wLength; wLength 0 has no data stage, only the IN status stage
+static
+void
+reply_control_in(int endpoint, int n, uint16 length)
+{
+    if (! length) {
+        // status uses data1
+        assert(endpoints[endpoint].toggle[1] == BD_FLAGS_DATA);
+
+        // prepare to transfer status (in the other direction)
+        usb_device_enqueue(0, 1, NULL, 0);
+        return;
+    }
+    endpoints[endpoint].data_pid = TOKEN_IN;
+    endpoints[endpoint].data_length = MIN(n, length);
+    start_control_in(endpoint);
+}
+
+// whether GET_STATUS names a recipient the device has: the device itself;
+// an interface of the configuration, once configured; EP0 in either
+// direction, and the bulk and interrupt endpoints once configured (USB 2.0
+// 9.4.5); wIndex is the host's, so only those exact values
+static
+bool
+status_recipient_exists(byte requesttype, uint16 index)
+{
+    if (requesttype == 0x80) {
+        return ! index;
+    } else if (requesttype == 0x81) {
+        return configuration_value && index < interfaces;
+    } else if (requesttype == 0x82) {
+        return index == 0x00 || index == 0x80 ||
+               (configuration_value &&
+                (index == (0x80|bulk_in_ep) || index == (0x80|int_ep) || index == bulk_out_ep));
+    }
+    return false;
+}
+
 // copy the descriptor GET_DESCRIPTOR asks for into data_buffer; false if
 // the device has no such descriptor (a Request Error)
 static
@@ -476,17 +515,20 @@ handle_standard_request(int endpoint, const struct setup *setup, uint16 length)
         start_control_in(endpoint);
         return;
     } else if (setup->request == REQUEST_GET_STATUS) {
-        endpoints[endpoint].data_pid = TOKEN_IN;
-
-        endpoints[endpoint].data_length = 2;
+        // of an interface or endpoint the device does not have, or not in
+        // the state it has it, is a Request Error (USB 2.0 9.4.5)
+        if (value || ! status_recipient_exists(setup->requesttype, index)) {
+            stall_ep0();
+            return;
+        }
         endpoints[endpoint].data_buffer[0] = 0;
         endpoints[endpoint].data_buffer[1] = 0;
         // an endpoint's bit 0 is its halt (USB 2.0 9.4.5)
-        if (setup->requesttype == 0x82 && (index & 0x0f) < ENDPOINTS) {
+        if (setup->requesttype == 0x82) {
             endpoints[endpoint].data_buffer[0] = endpoints[index & 0x0f].halted[!! (index & 0x80)];
         }
 
-        start_control_in(endpoint);
+        reply_control_in(endpoint, 2, length);
         return;
     } else if (setup->request == REQUEST_CLEAR_FEATURE) {
         // the only feature this device clears is an endpoint's halt
@@ -537,14 +579,16 @@ handle_standard_request(int endpoint, const struct setup *setup, uint16 length)
         configuration_value = (byte)value;
         reset_endpoints();
     } else if (setup->request == REQUEST_GET_CONFIGURATION) {
+        // only of the device (USB 2.0 9.4.2)
+        if (setup->requesttype != 0x80) {
+            stall_ep0();
+            return;
+        }
         // 0 until the device is configured, and again after
         // SET_CONFIGURATION(0) or a bus reset (USB 2.0 9.4.2)
-        endpoints[endpoint].data_pid = TOKEN_IN;
-
-        endpoints[endpoint].data_length = 1;
         endpoints[endpoint].data_buffer[0] = configuration_value;
 
-        start_control_in(endpoint);
+        reply_control_in(endpoint, 1, length);
         return;
     } else if (setup->request == REQUEST_GET_INTERFACE) {
         // only in the configured state and of an interface the configuration
