@@ -38,6 +38,8 @@ static struct endpoint {
     byte bdtodd[2];  // rx [0] and tx [1] next bdt even (0) or odd (1)
     byte armed;  // tx packets handed to the hardware and not yet completed (endpoints > 0)
     byte rx_length;  // bytes the rx packet handed to the hardware was armed for (endpoints > 0)
+    bool halted[2];  // rx [0] and tx [1] halted by SET_FEATURE(ENDPOINT_HALT) (endpoints > 0): every token is STALLed
+    byte halt_bds[2];  // rx [0] and tx [1] bds the halt armed with no packet, to STALL (bit 0 even, bit 1 odd)
     byte packetsize;
     bool inter;
 
@@ -185,6 +187,7 @@ usb_device_enqueue(int endpoint, int tx, byte *buffer, int length)  // NOLINT(re
     int flags;
     int armed;
     int toggle;
+    int stall;
     volatile struct bdt *bdt;
 
     assert((unsigned)endpoint < LENGTHOF(endpoints));
@@ -208,8 +211,15 @@ usb_device_enqueue(int endpoint, int tx, byte *buffer, int length)  // NOLINT(re
         // initialize the bdt entry
         bdt = MYBDT(endpoint, tx, odd);
         bdt->buffer = (byte *)TF_LITTLE(KVA_TO_PA((int)buffer));
+        // a halted endpoint's packet takes the bd the halt armed to STALL,
+        // and stays stalled until the halt is cleared
+        stall = 0;
+        if (endpoints[endpoint].halt_bds[tx] & (1 << odd)) {
+            endpoints[endpoint].halt_bds[tx] = (byte)(endpoints[endpoint].halt_bds[tx] & ~(1 << odd));
+            stall = BD_FLAGS_STALL;
+        }
         flags = TF_LITTLE(bdt->flags);
-        assert(! (flags & BD_FLAGS_OWN));
+        assert(! (flags & BD_FLAGS_OWN) || stall);
         (void)flags;  // only checked by assert(); the volatile bdt read stays
         assert(length <= endpoints[endpoint].packetsize);
         if (endpoint && tx == 1) {
@@ -218,7 +228,7 @@ usb_device_enqueue(int endpoint, int tx, byte *buffer, int length)  // NOLINT(re
         if (endpoint && ! tx) {
             endpoints[endpoint].rx_length = (byte)length;
         }
-        bdt->flags = TF_LITTLE(BD_FLAGS_BC_ENC(length)|BD_FLAGS_OWN|toggle|BD_FLAGS_DTS);
+        bdt->flags = TF_LITTLE(BD_FLAGS_BC_ENC(length)|BD_FLAGS_OWN|toggle|BD_FLAGS_DTS|stall);
     }
 
     ep = _U1EP0_EPHSHK_MASK|_U1EP0_EPTXEN_MASK|_U1EP0_EPRXEN_MASK;
@@ -377,15 +387,72 @@ reset_endpoint_toggles(int endpoint)
     }
 }
 
-// configuring the device (SET_CONFIGURATION, to 0 or 1) restarts every
-// endpoint but EP0 at DATA0, as it does the host's (USB 2.0 9.1.1.5, 9.4.5)
+// halt an endpoint (not EP0) in one direction (SET_FEATURE(ENDPOINT_HALT)):
+// every token is STALLed until the halt is cleared (USB 2.0 9.4.5); a bd
+// armed with a packet keeps it for then, an unarmed one is armed to STALL,
+// and usb_device_enqueue() arms the packets that follow stalled too
 static
 void
-reset_toggles(void)
+halt_endpoint(int endpoint, int tx)
+{
+    int odd;
+    int flags;
+    volatile struct bdt *bdt;
+
+    endpoints[endpoint].halted[tx] = true;
+    for (odd = 0; odd < 2; odd++) {
+        bdt = MYBDT(endpoint, tx, odd);
+        flags = TF_LITTLE(bdt->flags);
+        if (flags & BD_FLAGS_OWN) {
+            bdt->flags = TF_LITTLE(flags|BD_FLAGS_STALL);
+        } else {
+            endpoints[endpoint].halt_bds[tx] = (byte)(endpoints[endpoint].halt_bds[tx] | (1 << odd));
+            bdt->flags = TF_LITTLE(BD_FLAGS_OWN|BD_FLAGS_STALL);
+        }
+    }
+}
+
+// end an endpoint's halt in one direction: the bds the halt armed are taken
+// back, the packets armed are no longer STALLed, and the endpoint control
+// register is written again, without the stall status the controller set,
+// as for EP0 (usb_isr())
+static
+void
+clear_endpoint_halt(int endpoint, int tx)
+{
+    int odd;
+    int flags;
+    volatile struct bdt *bdt;
+
+    if (! endpoints[endpoint].halted[tx]) {
+        return;
+    }
+    for (odd = 0; odd < 2; odd++) {
+        bdt = MYBDT(endpoint, tx, odd);
+        if (endpoints[endpoint].halt_bds[tx] & (1 << odd)) {
+            bdt->flags = 0;
+        } else {
+            flags = TF_LITTLE(bdt->flags);
+            bdt->flags = TF_LITTLE(flags & ~BD_FLAGS_STALL);
+        }
+    }
+    endpoints[endpoint].halt_bds[tx] = 0;
+    endpoints[endpoint].halted[tx] = false;
+    usb_device_enqueue(endpoint, -1, NULL, 0);
+}
+
+// configuring the device (SET_CONFIGURATION, to 0 or 1) clears every
+// endpoint's halt and restarts every endpoint but EP0 at DATA0, as it does
+// the host's (USB 2.0 9.1.1.5, 9.4.5)
+static
+void
+reset_endpoints(void)
 {
     int endpoint;
 
     for (endpoint = 1; endpoint < ENDPOINTS; endpoint++) {
+        clear_endpoint_halt(endpoint, 0);
+        clear_endpoint_halt(endpoint, 1);
         reset_endpoint_toggles(endpoint);
     }
 }
@@ -414,6 +481,10 @@ handle_standard_request(int endpoint, const struct setup *setup, uint16 length)
         endpoints[endpoint].data_length = 2;
         endpoints[endpoint].data_buffer[0] = 0;
         endpoints[endpoint].data_buffer[1] = 0;
+        // an endpoint's bit 0 is its halt (USB 2.0 9.4.5)
+        if (setup->requesttype == 0x82 && (index & 0x0f) < ENDPOINTS) {
+            endpoints[endpoint].data_buffer[0] = endpoints[index & 0x0f].halted[!! (index & 0x80)];
+        }
 
         start_control_in(endpoint);
         return;
@@ -429,11 +500,23 @@ handle_standard_request(int endpoint, const struct setup *setup, uint16 length)
             stall_ep0();
             return;
         }
-        // EP0's toggles are the control transfer's own; the endpoint's
-        // restart at DATA0, the packets already armed too (USB 2.0 9.4.5)
+        // EP0's toggles are the control transfer's own; the endpoint's halt
+        // ends and it restarts at DATA0, the packets already armed too
+        // (USB 2.0 9.4.5)
         if (endpoint2) {
+            clear_endpoint_halt(endpoint2, !! (index & 0x80));
             reset_endpoint_toggles(endpoint2);
         }
+    } else if (setup->request == REQUEST_SET_FEATURE) {
+        // the only feature this device sets is the halt of a bulk or
+        // interrupt endpoint it has, in the configured state; anything else,
+        // also EP0's halt, is a Request Error (USB 2.0 9.4.5, 9.4.9)
+        if (setup->requesttype != 0x02 || value || length || ! configuration_value ||
+            (index != (0x80|bulk_in_ep) && index != (0x80|int_ep) && index != bulk_out_ep)) {
+            stall_ep0();
+            return;
+        }
+        halt_endpoint(index & 0x0f, !! (index & 0x80));
     } else if (setup->request == REQUEST_SET_ADDRESS) {
         next_address = (byte)value;
     } else if (setup->request == REQUEST_SET_CONFIGURATION) {
@@ -450,7 +533,7 @@ handle_standard_request(int endpoint, const struct setup *setup, uint16 length)
             return;
         }
         configuration_value = (byte)value;
-        reset_toggles();
+        reset_endpoints();
     } else if (setup->request == REQUEST_GET_CONFIGURATION) {
         // 0 until the device is configured, and again after
         // SET_CONFIGURATION(0) or a bus reset (USB 2.0 9.4.2)
@@ -477,8 +560,7 @@ handle_standard_request(int endpoint, const struct setup *setup, uint16 length)
         start_control_in(endpoint);
         return;
     } else {
-        // SET_FEATURE, SET_DESCRIPTOR, SET_INTERFACE, SYNCH_FRAME: none is
-        // supported
+        // SET_DESCRIPTOR, SET_INTERFACE, SYNCH_FRAME: none is supported
         stall_ep0();
         return;
     }
@@ -578,7 +660,8 @@ usb_isr(void)
 
     // *** device ***
 
-    // if we just STALLed a token of a request stall_ep0() rejected...
+    // if we just STALLed a token of a request stall_ep0() rejected, or of a
+    // halted endpoint...
     if (U1IR & _U1IR_STALLIF_MASK) {
         // the controller also sets EP0's stall status; clear it, as
         // Microchip's own stack (MLA USBStallHandler) does, so it can't

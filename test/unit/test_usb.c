@@ -4,6 +4,8 @@
 // splitting a data stage into packets, truncating it to wLength, ending it
 // with a zero-length packet (0b2bb72), OUT data stages, SET_ADDRESS timing,
 // data toggles, SET_CONFIGURATION and the bulk data toggles it restarts,
+// SET_FEATURE(ENDPOINT_HALT), the STALLs of a halted endpoint and
+// CLEAR_FEATURE and SET_CONFIGURATION ending them,
 // GET_CONFIGURATION and GET_INTERFACE in and out of the configured state,
 // bus reset, the hostname and serial
 // number patched into the '@' and '#' string descriptor templates, class
@@ -18,7 +20,8 @@
 // by the driver, writes back the byte count and PID like the controller and
 // runs usb_isr() once. An IN token on an unarmed descriptor is a NAK; a
 // token on an armed descriptor with BSTALL is a STALL, which leaves the
-// descriptor as it was, sets EP0's EPSTALL and interrupts with STALLIF,
+// descriptor as it was, sets that endpoint's EPSTALL (U1EPn) and interrupts
+// with STALLIF,
 // except a SETUP, which the controller takes into it like any other. The
 // real cdcacm.c (from the host library) registers the descriptors and the
 // class callbacks, so the replies are the ones the firmware sends.
@@ -155,16 +158,29 @@ stalled(int endpoint, int tx)
     return armed(endpoint, tx) && (current_bd(endpoint, tx)->flags & BD_FLAGS_STALL);
 }
 
+// the endpoint control register U1EPn
+static volatile uint32 *
+ep_register(int endpoint)
+{
+    static volatile uint32 *const registers[ENDPOINTS] = { &U1EP0, &U1EP1, &U1EP2, &U1EP3 };
+
+    return registers[endpoint];
+}
+
 // a token found its descriptor stalled: the controller answers STALL,
-// leaves the descriptor armed as it was, and interrupts
+// leaves the descriptor armed as it was, sets the endpoint's EPSTALL
+// (PIC32 FRM section 27, BSTALL) and interrupts; EP0's is cleared by the
+// isr, a halted endpoint's stays until its halt is cleared
 static void
 stall(int endpoint, int tx)
 {
     TEST_ASSERT_TRUE_MESSAGE(stalled(endpoint, tx), tx ? "IN token not STALLed" : "OUT token not STALLed");
-    U1EP0 |= _U1EP0_EPSTALL_MASK;
+    *ep_register(endpoint) |= _U1EP0_EPSTALL_MASK;
     U1IR = _U1IR_STALLIF_MASK;
     usb_isr();
-    TEST_ASSERT_FALSE_MESSAGE(U1EP0 & _U1EP0_EPSTALL_MASK, "EP0 stall status not cleared");
+    if (! endpoint) {
+        TEST_ASSERT_FALSE_MESSAGE(U1EP0 & _U1EP0_EPSTALL_MASK, "EP0 stall status not cleared");
+    }
     TEST_ASSERT_TRUE_MESSAGE(stalled(endpoint, tx), "stall ended before the next SETUP");
 }
 
@@ -1208,7 +1224,6 @@ test_clear_endpoint_halt_of_ep0_keeps_the_control_toggles(void)
 // ---- Request Errors (USB 2.0 9.2.7): the device STALLs a standard request
 // it does not support, instead of acknowledging it, and takes the next one
 
-#define REQUEST_SET_FEATURE    0x03
 #define REQUEST_SET_DESCRIPTOR 0x07
 #define REQUEST_SET_INTERFACE  0x0b
 #define REQUEST_SYNCH_FRAME    0x0c
@@ -1216,7 +1231,7 @@ test_clear_endpoint_halt_of_ep0_keeps_the_control_toggles(void)
 static const struct setup rejected[] = {
     // no data stage: the IN status stage is STALLed
     { 0x00, REQUEST_SET_FEATURE, 1 /*DEVICE_REMOTE_WAKEUP*/, 0, 0 },
-    { 0x02, REQUEST_SET_FEATURE, 0 /*ENDPOINT_HALT*/, 0x81, 0 },
+    { 0x02, REQUEST_SET_FEATURE, 0 /*ENDPOINT_HALT*/, 0x81, 0 /*not configured*/ },
     { 0x01, REQUEST_SET_INTERFACE, 0, 0, 0 },
     { 0x00, REQUEST_CLEAR_FEATURE, 1 /*DEVICE_REMOTE_WAKEUP*/, 0, 0 },
     { 0x01, REQUEST_CLEAR_FEATURE, 0, 0, 0 },
@@ -1601,6 +1616,203 @@ test_get_interface_of_no_interface_or_unconfigured_is_stalled(void)
     assert_stalled_then_recovers(1);
 }
 
+// ---- SET_FEATURE(ENDPOINT_HALT): required of every bulk and interrupt
+// endpoint (USB 2.0 9.4.5)
+
+// GET_STATUS of an endpoint: its first byte's bit 0 is the halt
+static byte
+endpoint_halted(uint16 index)
+{
+    control_read(0x82, REQUEST_GET_STATUS, 0, index, 2);
+    TEST_ASSERT_EQUAL_INT(2, nreply);
+    TEST_ASSERT_EQUAL_UINT8(0, reply[1]);
+    return reply[0];
+}
+
+static void
+host_set_halt(uint16 index)
+{
+    host_setup(0x02, REQUEST_SET_FEATURE, 0 /*ENDPOINT_HALT*/, index, 0);
+    status_stage_in();
+    TEST_ASSERT_TRUE(status_data1);
+}
+
+static void
+host_clear_halt(uint16 index)
+{
+    host_setup(0x02, REQUEST_CLEAR_FEATURE, 0 /*ENDPOINT_HALT*/, index, 0);
+    status_stage_in();
+    TEST_ASSERT_FALSE_MESSAGE(*ep_register(index & 0x0f) & _U1EP0_EPSTALL_MASK, "endpoint stall status kept past the halt");
+}
+
+// a halted bulk IN STALLs every IN token, also with the packets cdcacm armed
+// before and during the halt, which go out once the host clears it, from
+// DATA0
+static void
+test_set_endpoint_halt_stalls_bulk_in_until_cleared(void)
+{
+    static const byte command[1] = { '\r' };
+    byte line[PACKET_SIZE];
+    struct packet packet;
+
+    memset(line, 'x', sizeof(line));
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+    // cdcacm prints only once the host has sent a packet
+    host_out(bulk_out_ep, command, sizeof(command));
+    cdcacm_print(line, 1);
+    host_in(bulk_in_ep, &packet);
+    TEST_ASSERT_FALSE(packet.data1);
+    cdcacm_print(line, 1);
+
+    TEST_ASSERT_EQUAL_UINT8(0, endpoint_halted(0x80|bulk_in_ep));
+    host_set_halt(0x80|bulk_in_ep);
+    TEST_ASSERT_EQUAL_UINT8(1, endpoint_halted(0x80|bulk_in_ep));
+    stall(bulk_in_ep, 1);
+    // a packet armed while halted is STALLed too
+    cdcacm_print(line, sizeof(line));
+    stall(bulk_in_ep, 1);
+    TEST_ASSERT_EQUAL_UINT8(1, endpoint_halted(0x80|bulk_in_ep));
+
+    host_clear_halt(0x80|bulk_in_ep);
+    TEST_ASSERT_EQUAL_UINT8(0, endpoint_halted(0x80|bulk_in_ep));
+    host_in(bulk_in_ep, &packet);
+    TEST_ASSERT_EQUAL_INT(1, packet.length);
+    TEST_ASSERT_FALSE_MESSAGE(packet.data1, "first bulk IN after the halt sent as DATA1");
+    host_in(bulk_in_ep, &packet);
+    TEST_ASSERT_EQUAL_INT(PACKET_SIZE, packet.length);
+    TEST_ASSERT_TRUE(packet.data1);
+}
+
+// a packet cdcacm arms while bulk IN is halted with nothing armed takes the
+// bd the host's next IN token uses, and is STALLed there until the halt is
+// cleared
+static void
+test_packet_armed_while_bulk_in_is_halted_is_stalled(void)
+{
+    static const byte command[1] = { '\r' };
+    static const byte line[] = "ok";
+    struct packet packet;
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+    // cdcacm prints only once the host has sent a packet
+    host_out(bulk_out_ep, command, sizeof(command));
+    TEST_ASSERT_FALSE(armed(bulk_in_ep, 1));
+
+    host_set_halt(0x80|bulk_in_ep);
+    stall(bulk_in_ep, 1);
+    cdcacm_print(line, sizeof(line)-1);
+    stall(bulk_in_ep, 1);
+
+    host_clear_halt(0x80|bulk_in_ep);
+    host_in(bulk_in_ep, &packet);
+    TEST_ASSERT_EQUAL_INT(sizeof(line)-1, packet.length);
+    TEST_ASSERT_EQUAL_MEMORY(line, packet.bytes, sizeof(line)-1);
+    TEST_ASSERT_FALSE(packet.data1);
+}
+
+// a halted bulk OUT STALLs the host's packets, hands cdcacm none of them,
+// and takes them again once the halt is cleared, from DATA0
+static void
+test_set_endpoint_halt_stalls_bulk_out_until_cleared(void)
+{
+    static const byte line[] = "ok\r";
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+    host_out(bulk_out_ep, line, sizeof(line)-1);
+    TEST_ASSERT_EQUAL_INT(1, receive_calls);
+
+    host_set_halt(bulk_out_ep);
+    TEST_ASSERT_EQUAL_UINT8(1, endpoint_halted(bulk_out_ep));
+    stall(bulk_out_ep, 0);
+    stall(bulk_out_ep, 0);
+    TEST_ASSERT_EQUAL_INT(1, receive_calls);
+
+    host_clear_halt(bulk_out_ep);
+    TEST_ASSERT_EQUAL_UINT8(0, endpoint_halted(bulk_out_ep));
+    TEST_ASSERT_FALSE_MESSAGE(host_out(bulk_out_ep, line, sizeof(line)-1), "first bulk OUT after the halt armed with DATA1");
+    TEST_ASSERT_EQUAL_INT(2, receive_calls);
+    TEST_ASSERT_EQUAL_MEMORY(line, receive_data, sizeof(line)-1);
+}
+
+// the interrupt IN endpoint has nothing armed, so it NAKs; halted it STALLs,
+// and once the halt is cleared it NAKs again
+static void
+test_set_endpoint_halt_stalls_interrupt_in_until_cleared(void)
+{
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+    TEST_ASSERT_FALSE(armed(int_ep, 1));
+
+    host_set_halt(0x80|int_ep);
+    TEST_ASSERT_EQUAL_UINT8(1, endpoint_halted(0x80|int_ep));
+    stall(int_ep, 1);
+
+    host_clear_halt(0x80|int_ep);
+    TEST_ASSERT_EQUAL_UINT8(0, endpoint_halted(0x80|int_ep));
+    TEST_ASSERT_FALSE_MESSAGE(armed(int_ep, 1), "interrupt IN armed after the halt");
+    TEST_ASSERT_FALSE(armed(int_ep, 0));
+}
+
+// SET_CONFIGURATION clears every halt (USB 2.0 9.4.5), also of the same
+// configuration
+static void
+test_set_configuration_clears_endpoint_halts(void)
+{
+    static const byte line[] = "ok\r";
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+    host_set_halt(bulk_out_ep);
+    host_set_halt(0x80|int_ep);
+    stall(bulk_out_ep, 0);
+    stall(int_ep, 1);
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+    TEST_ASSERT_FALSE_MESSAGE(*ep_register(bulk_out_ep) & _U1EP0_EPSTALL_MASK, "bulk OUT stall status kept past SET_CONFIGURATION");
+    TEST_ASSERT_FALSE_MESSAGE(*ep_register(int_ep) & _U1EP0_EPSTALL_MASK, "interrupt IN stall status kept past SET_CONFIGURATION");
+    TEST_ASSERT_EQUAL_UINT8(0, endpoint_halted(bulk_out_ep));
+    TEST_ASSERT_EQUAL_UINT8(0, endpoint_halted(0x80|int_ep));
+    TEST_ASSERT_FALSE(armed(int_ep, 1));
+    TEST_ASSERT_FALSE(host_out(bulk_out_ep, line, sizeof(line)-1));
+    TEST_ASSERT_EQUAL_INT(1, receive_calls);
+}
+
+// a halt of EP0 (neither required nor recommended), of an endpoint the
+// device does not have, of another feature, or with a data stage is a
+// Request Error and halts nothing
+static void
+test_set_endpoint_halt_of_no_bulk_or_interrupt_endpoint_is_stalled(void)
+{
+    const struct setup bad[] = {
+        { 0x02, REQUEST_SET_FEATURE, 0, 0x00, 0 },
+        { 0x02, REQUEST_SET_FEATURE, 0, 0x80, 0 },
+        { 0x02, REQUEST_SET_FEATURE, 0, bulk_in_ep, 0 },
+        { 0x02, REQUEST_SET_FEATURE, 0, 0x80|bulk_out_ep, 0 },
+        { 0x02, REQUEST_SET_FEATURE, 0, 0x80|ENDPOINTS, 0 },
+        { 0x02, REQUEST_SET_FEATURE, 0, 0x0100|bulk_out_ep, 0 },
+        { 0x02, REQUEST_SET_FEATURE, 1, bulk_out_ep, 0 },
+        { 0x00, REQUEST_SET_FEATURE, 0, bulk_out_ep, 0 },
+        { 0x02, REQUEST_SET_FEATURE, 0, bulk_out_ep, 2 },
+    };
+    struct endpoint before[ENDPOINTS];
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+    memcpy(before, endpoints, sizeof(before));
+
+    for (int i = 0; i < (int)LENGTHOF(bad); i++) {
+        host_setup(bad[i].requesttype, bad[i].request, bad[i].value, bad[i].index, bad[i].length);
+        assert_stalled_then_recovers(! bad[i].length);
+        TEST_ASSERT_EQUAL_MEMORY(before+1, endpoints+1, sizeof(before)-sizeof(before[0]));
+    }
+    TEST_ASSERT_FALSE(stalled(bulk_out_ep, 0));
+}
+
 int
 main(void)
 {
@@ -1650,6 +1862,12 @@ main(void)
     RUN_TEST(test_get_configuration_follows_set_configuration);
     RUN_TEST(test_get_interface_of_a_configured_interface_is_alternate_0);
     RUN_TEST(test_get_interface_of_no_interface_or_unconfigured_is_stalled);
+    RUN_TEST(test_set_endpoint_halt_stalls_bulk_in_until_cleared);
+    RUN_TEST(test_packet_armed_while_bulk_in_is_halted_is_stalled);
+    RUN_TEST(test_set_endpoint_halt_stalls_bulk_out_until_cleared);
+    RUN_TEST(test_set_endpoint_halt_stalls_interrupt_in_until_cleared);
+    RUN_TEST(test_set_configuration_clears_endpoint_halts);
+    RUN_TEST(test_set_endpoint_halt_of_no_bulk_or_interrupt_endpoint_is_stalled);
     RUN_TEST(test_print_without_a_reader_is_counted_as_dropped);
     RUN_TEST(test_print_waiting_for_space_across_a_bus_reset_is_dropped);
     return UNITY_END();

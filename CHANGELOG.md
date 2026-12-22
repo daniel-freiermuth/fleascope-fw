@@ -64,6 +64,16 @@ All notable changes to the firmware are documented here.
   characters. Line editing and its echo are unchanged.
 
 ### Fixed
+- **USB: SET_FEATURE(ENDPOINT_HALT) halts the bulk and interrupt endpoints.** USB 2.0 9.4.5
+  requires the Halt feature of every bulk and interrupt endpoint, but SET_FEATURE was STALLed
+  for all of them, so a host or USB-IF Chapter 9 test halting 0x81, 0x82 or 0x03 got a pipe
+  error. In the configured state the endpoint now STALLs every token until
+  CLEAR_FEATURE(ENDPOINT_HALT), SET_CONFIGURATION or a bus reset; packets armed before or
+  during the halt are kept and go out from DATA0 once it is cleared, and GET_STATUS of the
+  endpoint reports the halt. SET_FEATURE of EP0's halt, of another feature or endpoint, or
+  before SET_CONFIGURATION(1) is still STALLed. Covered by the
+  `test_set_endpoint_halt_*` tests and `test_set_configuration_clears_endpoint_halts` in
+  `test/unit/test_usb.c`.
 - **USB: GET_CONFIGURATION and GET_INTERFACE follow the device's state.** GET_CONFIGURATION
   always answered 1, also before SET_CONFIGURATION(1), after SET_CONFIGURATION(0) and after a
   bus reset; it now answers 0 when the device is not configured (USB 2.0 9.4.2).
