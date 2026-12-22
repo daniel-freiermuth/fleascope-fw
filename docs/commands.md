@@ -2,11 +2,13 @@
 
 The firmware is a line-oriented command line on a USB CDC ACM serial port
 (`/dev/ttyACM*`, `COM*`; the baud rate setting is ignored). This page describes
-every command of the firmware after 3.1.0 without the StickOS interpreter
-(not yet released; its `ver` still reports `3.1.0`, as did the 3.1.0 release
-with the interpreter, so the two cannot be told apart by version) and its
-replies byte for byte, for people
-writing host software and for use in a terminal.
+every command of the firmware without the StickOS interpreter, which 4.0.0
+removed, and its replies byte for byte, for people writing host software and
+for use in a terminal. Hosts can tell by `ver` which firmware a device runs:
+4.0.0 and later have no interpreter, the 3.1.0 release and earlier have it.
+Unreleased builds of the main branch between the interpreter's removal and
+4.0.0 also report `3.1.0` but have no interpreter; the checksum in the `ver`
+reply, or probing a command, tells them apart from the 3.1.0 release.
 
 ## The command line
 
@@ -48,11 +50,11 @@ and the first line since reset is followed by the banner):
 ```
 → echo off
 ← echo off
-← Welcome to the Flea-Scope firmware v3.1.0!
+← Welcome to the Flea-Scope firmware v4.0.0!
 ← https://github.com/daniel-freiermuth/fleascope-fw
 ← > 
 → ver
-← 3.1.0 (checksum 0x2e47)
+← 4.0.0 (checksum 0x2e47)
 ← > 
 ```
 
@@ -209,7 +211,7 @@ and leaves the current waveform running.
 
 | Command | Reply |
 |---|---|
-| `ver` | `3.1.0 (checksum 0x2e47)`: firmware version and a checksum of the program flash, which identifies the exact build. |
+| `ver` | `4.0.0 (checksum 0x2e47)`: firmware version and a checksum of the program flash, which identifies the exact build. |
 | `hostname` | The device name, default `Flea-Scope`. |
 | `hostname <name>` | Stores the name (up to 31 characters) in flash. It is also the USB product name, from the next connection on. |
 | `reset` | Restarts the device; the serial port goes away and comes back. |
