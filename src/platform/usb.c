@@ -256,6 +256,7 @@ usb_device_enqueue(int endpoint, int tx, byte *buffer, int length)  // NOLINT(re
 static struct setup setup_buffer __attribute__ ((aligned(4)));  // from host
 CASSERT(sizeof(setup_buffer) == SETUP_SIZE);
 static byte next_address;  // set after successful status
+static bool next_address_pending;  // next_address, also 0, awaits the status stage
 
 // setup always uses data0; following transactions start with data1;
 // prepare to receive setup token
@@ -563,6 +564,7 @@ handle_standard_request(int endpoint, const struct setup *setup, uint16 length)
         halt_endpoint(index & 0x0f, !! (index & 0x80));
     } else if (setup->request == REQUEST_SET_ADDRESS) {
         next_address = (byte)value;
+        next_address_pending = true;
     } else if (setup->request == REQUEST_SET_CONFIGURATION) {
         if (value == 1) {
             cdcacm_attached_count++;
@@ -859,10 +861,12 @@ usb_isr(void)
             } else {
                 assert(data == PA_TO_KVA(0) || (pid == TOKEN_OUT && (void *)data == (void *)&setup_buffer));
 
-                // update our address after status
-                if (next_address) {
-                    U1ADDR |= next_address;
-                    next_address = 0;
+                // update our address after status: in the address state a new
+                // address replaces the old one, and 0 returns the device to
+                // the default state (USB 2.0 9.4.6)
+                if (next_address_pending) {
+                    U1ADDR = next_address;
+                    next_address_pending = false;
                 }
 
                 arm_setup_token();
