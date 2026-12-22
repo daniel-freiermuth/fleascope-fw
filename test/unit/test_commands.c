@@ -340,7 +340,7 @@ static void
 test_scope_boundaries(void)
 {
     assert_scope("scope 1 1023 1023 1000000", 1, LEVEL_AKA_MATCHING, ANALOG, 1023, 1023, 1000000);
-    assert_scope("scope 10 0x3ff 0x3ff 0", 10, LEVEL_AKA_MATCHING, DIGITAL, 0x3ff, 0x3ff, 0);
+    assert_scope("scope 10 0x1ff 0x3ff 0", 10, LEVEL_AKA_MATCHING, DIGITAL, 0x1ff, 0x3ff, 0);
 
     setUp();
     assert_error("scope 0");
@@ -348,6 +348,11 @@ test_scope_boundaries(void)
     assert_error("scope 10 1024");
     setUp();
     assert_error("scope 10 0x400");
+    // only b8..b0 exist: a pattern with b9 set could never match
+    setUp();
+    assert_error("scope 10 0x200");
+    setUp();
+    assert_error("scope 10 +0x3ff");
     setUp();
     assert_error("scope 10 +5 1024");
     setUp();

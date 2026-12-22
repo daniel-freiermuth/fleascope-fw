@@ -72,7 +72,7 @@ and the block may start before the trigger.
 | `interval` | 1–31457 | 10 | Sample period in units of 1/18 µs: 1 → 18 Msps, 10 → 1.8 Msps, 18000 → 1 ksps. Five ADCs sample interleaved. |
 | `+`, `-`, `~` | | (none) | Trigger mode: `+` rising edge, `-` falling edge, `~` auto, none: level. |
 | `level` | 0–1023 | | Analog trigger: comparator threshold on the analog input, in 1/1024 of the 3.3 V supply, i.e. a sample value / 4. |
-| `0x<bits>` | 0x0–0x3ff | | Digital trigger instead: the pattern b8…b0 to wait for. A `0x` here selects the digital trigger. |
+| `0x<bits>` | 0x0–0x1ff | | Digital trigger instead: the pattern b8…b0 to wait for. A `0x` here selects the digital trigger. |
 | `mask` | 0–1023 (0x3ff) | all bits | Digital trigger only: which of b8…b0 the pattern compares; bits above b8 are ignored. Any number in this position is the mask, decimal or hex, and it is required before a `delay`: with an analog trigger pass any value, e.g. `0`. |
 | `delay` | −6400–1000000 | 0 | Where the 2000 printed samples start, relative to the trigger sample: positive skips samples after the trigger, negative starts that many samples before it. |
 

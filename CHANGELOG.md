@@ -31,6 +31,9 @@ All notable changes to the firmware are documented here.
   waveform untouched; before, any nonzero frequency up to 10 MHz but outside the shape's range
   (square 10 Hz – 4 MHz, sine/triangle/ekg 2 Hz – 40 kHz) silently stopped the generator.
   `wave <shape> 0` still stops it.
+- **`scope` refuses a digital trigger pattern above `0x1ff`** with the caret error; before, it
+  accepted up to `0x3ff` and silently dropped b9, so e.g. `scope 10 0x200` fired when all nine
+  inputs were low. The mask still accepts up to `0x3ff`, bits above b8 ignored.
 - GitLab `test:host` runs on the `gcc:16` image (was `gcc:14`).
 - **CI:** the GitHub `build`, `test` and `release` workflows run on `ubuntu-26.04` and
   GitLab's `build:pic32` on `ubuntu:26.04` (Resolute Raccoon), up from 24.04.

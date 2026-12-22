@@ -183,7 +183,9 @@ command_scope(const char **text)
         edge = LEVEL_AKA_MATCHING;
     }
     channel = is_hex_prefix(*text) ? DIGITAL : ANALOG;
-    if (! parse_optional_const(text, &number2, 0, 1023)) {
+    // a digital pattern bit above b8 names an input that does not exist, so the
+    // trigger could never fire as asked; a mask bit there changes nothing
+    if (! parse_optional_const(text, &number2, 0, channel == DIGITAL ? 0x1ff : 1023)) {
         return false;
     }
     if (! parse_optional_const(text, &number3, 0, 1023)) {
