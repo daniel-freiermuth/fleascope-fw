@@ -64,6 +64,13 @@ All notable changes to the firmware are documented here.
   characters. Line editing and its echo are unchanged.
 
 ### Fixed
+- **USB: the console answers again after the host suspends and resumes the device.** The
+  bus going idle (USB suspend) detached the console until the next SET_CONFIGURATION, which a
+  host does not send after a resume (the device keeps its configuration, USB 2.0 9.1.1.6). After
+  a Linux runtime autosuspend or a system sleep that kept the port powered, commands still ran
+  but every echo, reply and prompt was dropped until the device was unplugged or reset.
+  Suspend now only stops output until the host sends its next packet. Covered by
+  `test_print_after_suspend_and_resume_goes_out` in `test/unit/test_usb.c`.
 - **USB: SET_FEATURE(ENDPOINT_HALT) halts the bulk and interrupt endpoints.** USB 2.0 9.4.5
   requires the Halt feature of every bulk and interrupt endpoint, but SET_FEATURE was STALLed
   for all of them, so a host or USB-IF Chapter 9 test halting 0x81, 0x82 or 0x03 got a pipe

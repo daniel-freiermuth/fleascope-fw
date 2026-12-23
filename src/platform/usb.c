@@ -905,10 +905,11 @@ usb_isr(void)
         U1IR = _U1IR_URSTIF_MASK;
     }
 
-    // if we just went idle...
+    // if we just went idle (suspend), print nothing until the host sends a
+    // packet again; a resume keeps the configuration (USB 2.0 9.1.1.6) and
+    // the host sends no SET_CONFIGURATION after it, so cdcacm stays attached
     if (U1IR & _U1IR_IDLEIF_MASK) {
         cdcacm_active = 0;
-        cdcacm_attached = 0;
 
         // disable usb sleep interrupts
         U1IE &= ~(uint32)_U1IE_IDLEIE_MASK;
