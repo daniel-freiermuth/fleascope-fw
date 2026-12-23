@@ -69,8 +69,11 @@ All notable changes to the firmware are documented here.
   host does not send after a resume (the device keeps its configuration, USB 2.0 9.1.1.6). After
   a Linux runtime autosuspend or a system sleep that kept the port powered, commands still ran
   but every echo, reply and prompt was dropped until the device was unplugged or reset.
-  Suspend now only stops output until the host sends its next packet. Covered by
-  `test_print_after_suspend_and_resume_goes_out` in `test/unit/test_usb.c`.
+  Suspend now only stops output until the host sends its next packet, and every later suspend
+  without a bus reset stops it again; before, only the first suspend after a reset was noticed,
+  and output to a suspended host filled the ring and stalled the firmware for a second. Covered
+  by `test_print_after_suspend_and_resume_goes_out` and
+  `test_print_after_a_second_suspend_is_dropped` in `test/unit/test_usb.c`.
 - **USB: SET_FEATURE(ENDPOINT_HALT) halts the bulk and interrupt endpoints.** USB 2.0 9.4.5
   requires the Halt feature of every bulk and interrupt endpoint, but SET_FEATURE was STALLed
   for all of them, so a host or USB-IF Chapter 9 test halting 0x81, 0x82 or 0x03 got a pipe

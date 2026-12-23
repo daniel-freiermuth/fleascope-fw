@@ -887,6 +887,14 @@ usb_isr(void)
             bulk_transfer_cbfn(pid == TOKEN_IN, data, bc);
         }
 
+        // a token after a suspend means the host resumed the bus without a
+        // reset: forget an idle the controller flagged while its interrupt
+        // was off and watch for the next suspend again
+        if (! (U1IE & _U1IE_IDLEIE_MASK)) {
+            U1IR = _U1IR_IDLEIF_MASK;
+            U1IE |= _U1IE_IDLEIE_MASK;
+        }
+
         U1IR = _U1IR_TRNIF_MASK;
     }
 
@@ -913,7 +921,7 @@ usb_isr(void)
     if (U1IR & _U1IR_IDLEIF_MASK) {
         cdcacm_active = 0;
 
-        // disable usb sleep interrupts
+        // disable usb sleep interrupts until the host's next token
         U1IE &= ~(uint32)_U1IE_IDLEIE_MASK;
         U1IR = _U1IR_IDLEIF_MASK;
     }

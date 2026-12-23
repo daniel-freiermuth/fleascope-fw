@@ -8,8 +8,9 @@
 // CLEAR_FEATURE and SET_CONFIGURATION ending them,
 // GET_CONFIGURATION, GET_INTERFACE and GET_STATUS in and out of the
 // configured state, the recipients GET_STATUS takes and its wLength,
-// bus reset, output across a suspend and resume, the hostname and serial
-// number patched into the '@' and '#' string descriptor templates, class
+// bus reset, output across a suspend and resume and a second suspend, the
+// hostname and serial number patched into the '@' and '#' string
+// descriptor templates, class
 // and vendor data stages kept inside EP0's data_buffer whatever wLength the
 // host sends, the STALL of a standard, class or vendor request the
 // device does not support and of every class or vendor request before the
@@ -1673,6 +1674,37 @@ test_print_after_suspend_and_resume_goes_out(void)
     TEST_ASSERT_EQUAL_MEMORY(line, packet.bytes, sizeof(line));
 }
 
+// the bus going idle again after a suspend and resume without a bus reset
+// (a Linux cdc-acm runtime autosuspend each time the tty is closed, or
+// repeated system sleeps) stops output again: the controller interrupts
+// with IDLEIF only while IDLEIE is enabled (PIC32 FRM section 27), so the
+// resume must enable it again
+static void
+test_print_after_a_second_suspend_is_dropped(void)
+{
+    static const byte command[1] = { '\r' };
+    static const byte line[3] = { 'o', 'k', '\n' };
+    uint32 before;
+
+    configure();
+    host_out(bulk_out_ep, command, sizeof(command));
+
+    TEST_ASSERT_TRUE_MESSAGE(U1IE & _U1IE_IDLEIE_MASK, "first suspend raises no interrupt");
+    U1IR = _U1IR_IDLEIF_MASK;
+    usb_isr();
+
+    // resumed, without a bus reset: the host's next command
+    host_out(bulk_out_ep, command, sizeof(command));
+    before = cdcacm_dropped();
+
+    TEST_ASSERT_TRUE_MESSAGE(U1IE & _U1IE_IDLEIE_MASK, "second suspend raises no interrupt");
+    U1IR = _U1IR_IDLEIF_MASK;
+    usb_isr();
+    terminal_print(line, sizeof(line));
+    TEST_ASSERT_EQUAL_UINT32(before+1, cdcacm_dropped());
+    TEST_ASSERT_FALSE_MESSAGE(armed(bulk_in_ep, 1), "printed while the bus was suspended again");
+}
+
 // configuring the device restarts the bulk endpoints at DATA0 (USB 2.0
 // 9.1.1.5, 9.4.5), as the host does: after a detach and re-attach the
 // host's first bulk OUT packet is DATA0, and the device must take it
@@ -2165,5 +2197,6 @@ main(void)
     RUN_TEST(test_print_without_a_reader_is_counted_as_dropped);
     RUN_TEST(test_print_waiting_for_space_across_a_bus_reset_is_dropped);
     RUN_TEST(test_print_after_suspend_and_resume_goes_out);
+    RUN_TEST(test_print_after_a_second_suspend_is_dropped);
     return UNITY_END();
 }
