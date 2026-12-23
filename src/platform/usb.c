@@ -117,6 +117,8 @@ parse_configuration(const byte *configuration, int size)
 // *** device ***
 
 static byte configuration_value;  // set by SET_CONFIGURATION; 0: not configured
+static byte next_address;  // set after successful status
+static bool next_address_pending;  // next_address, also 0, awaits the status stage
 
 static const byte *device_descriptor;
 static int device_descriptor_length;
@@ -154,8 +156,10 @@ static
 void
 usb_device_default(void)
 {
-    // default to address 0 on reset
+    // default to address 0 on reset; a SET_ADDRESS the reset cut off before
+    // its status stage never takes effect
     U1ADDR = (uint8)0;
+    next_address_pending = false;
     configuration_value = 0;
 
     // enable usb device mode
@@ -255,8 +259,6 @@ usb_device_enqueue(int endpoint, int tx, byte *buffer, int length)  // NOLINT(re
 
 static struct setup setup_buffer __attribute__ ((aligned(4)));  // from host
 CASSERT(sizeof(setup_buffer) == SETUP_SIZE);
-static byte next_address;  // set after successful status
-static bool next_address_pending;  // next_address, also 0, awaits the status stage
 
 // setup always uses data0; following transactions start with data1;
 // prepare to receive setup token
