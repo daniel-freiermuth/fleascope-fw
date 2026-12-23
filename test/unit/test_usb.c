@@ -572,6 +572,23 @@ test_set_address_in_the_address_state_replaces_the_address(void)
     TEST_ASSERT_EQUAL_UINT32(0, U1ADDR);
 }
 
+// a bus reset cuts off a SET_ADDRESS before its status stage: the device is
+// back in the default state at address 0 (USB 2.0 9.1.1.3), and the address
+// that never took effect must not take effect at a later status stage either
+static void
+test_set_address_cut_off_by_a_bus_reset_is_dropped(void)
+{
+    host_setup(0x00, REQUEST_SET_ADDRESS, 23, 0, 0);
+    TEST_ASSERT_EQUAL_UINT32(0, U1ADDR);
+
+    host_reset();
+    TEST_ASSERT_EQUAL_UINT32(0, U1ADDR);
+
+    get_descriptor(DEVICE_DESCRIPTOR, 0, 18);
+    TEST_ASSERT_EQUAL_INT(18, nreply);
+    TEST_ASSERT_EQUAL_UINT32(0, U1ADDR);
+}
+
 // SET_LINE_CODING's 7 bytes reach cdcacm only after the OUT data stage, then
 // the device answers with an IN status stage; GET_LINE_CODING reads them back
 static void
@@ -2093,6 +2110,7 @@ main(void)
     RUN_TEST(test_data_toggles_restart_for_every_control_transfer);
     RUN_TEST(test_set_address_takes_effect_after_its_status_stage);
     RUN_TEST(test_set_address_in_the_address_state_replaces_the_address);
+    RUN_TEST(test_set_address_cut_off_by_a_bus_reset_is_dropped);
     RUN_TEST(test_set_line_coding_reaches_cdcacm_after_its_data_stage);
     RUN_TEST(test_out_data_stage_over_two_packets_is_handed_over_whole);
     RUN_TEST(test_set_configuration_attaches_cdcacm);
