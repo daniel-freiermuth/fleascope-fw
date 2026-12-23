@@ -8,7 +8,7 @@
 // CLEAR_FEATURE and SET_CONFIGURATION ending them,
 // GET_CONFIGURATION, GET_INTERFACE and GET_STATUS in and out of the
 // configured state, the recipients GET_STATUS takes and its wLength,
-// bus reset, the hostname and serial
+// bus reset, output across a suspend and resume, the hostname and serial
 // number patched into the '@' and '#' string descriptor templates, class
 // and vendor data stages kept inside EP0's data_buffer whatever wLength the
 // host sends, the STALL of a standard, class or vendor request the
@@ -1625,6 +1625,37 @@ test_print_waiting_for_space_across_a_bus_reset_is_dropped(void)
     TEST_ASSERT_FALSE_MESSAGE(armed(bulk_in_ep, 1), "a print from before the reset went out");
 }
 
+// the bus going idle (suspend) stops output until the host sends a packet
+// again; a resume keeps the address and the configuration (USB 2.0
+// 9.1.1.6), so the host sends no SET_CONFIGURATION, and the reply to its
+// next command must go out
+static void
+test_print_after_suspend_and_resume_goes_out(void)
+{
+    static const byte command[1] = { '\r' };
+    static const byte line[3] = { 'o', 'k', '\n' };
+    struct packet packet;
+    uint32 before;
+
+    configure();
+    host_out(bulk_out_ep, command, sizeof(command));
+    before = cdcacm_dropped();
+
+    U1IR = _U1IR_IDLEIF_MASK;
+    usb_isr();
+    terminal_print(line, sizeof(line));
+    TEST_ASSERT_EQUAL_UINT32(before+1, cdcacm_dropped());
+    TEST_ASSERT_FALSE_MESSAGE(armed(bulk_in_ep, 1), "printed while the bus was suspended");
+
+    // resumed, without a bus reset: the host's next command
+    host_out(bulk_out_ep, command, sizeof(command));
+    terminal_print(line, sizeof(line));
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(before+1, cdcacm_dropped(), "reply after resume dropped");
+    host_in(bulk_in_ep, &packet);
+    TEST_ASSERT_EQUAL_INT(sizeof(line), packet.length);
+    TEST_ASSERT_EQUAL_MEMORY(line, packet.bytes, sizeof(line));
+}
+
 // configuring the device restarts the bulk endpoints at DATA0 (USB 2.0
 // 9.1.1.5, 9.4.5), as the host does: after a detach and re-attach the
 // host's first bulk OUT packet is DATA0, and the device must take it
@@ -1709,8 +1740,7 @@ get_configuration(void)
 
 // GET_CONFIGURATION answers 0 until SET_CONFIGURATION(1) and again after
 // SET_CONFIGURATION(0) or a bus reset (USB 2.0 9.4.2); a STALLed
-// SET_CONFIGURATION and the bus going idle (suspend, while cdcacm is
-// detached) keep the configuration
+// SET_CONFIGURATION and the bus going idle (suspend) keep the configuration
 static void
 test_get_configuration_follows_set_configuration(void)
 {
@@ -1726,7 +1756,6 @@ test_get_configuration_follows_set_configuration(void)
 
     U1IR = _U1IR_IDLEIF_MASK;
     usb_isr();
-    TEST_ASSERT_FALSE(cdcacm_attached);
     TEST_ASSERT_EQUAL_UINT8(1, get_configuration());
 
     host_setup(0x00, REQUEST_SET_CONFIGURATION, 0, 0, 0);
@@ -2117,5 +2146,6 @@ main(void)
     RUN_TEST(test_set_endpoint_halt_of_no_bulk_or_interrupt_endpoint_is_stalled);
     RUN_TEST(test_print_without_a_reader_is_counted_as_dropped);
     RUN_TEST(test_print_waiting_for_space_across_a_bus_reset_is_dropped);
+    RUN_TEST(test_print_after_suspend_and_resume_goes_out);
     return UNITY_END();
 }
