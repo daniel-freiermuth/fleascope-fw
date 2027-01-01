@@ -260,14 +260,12 @@ usb_device_enqueue(int endpoint, int tx, byte *buffer, int length)  // NOLINT(re
 static struct setup setup_buffer __attribute__ ((aligned(4)));  // from host
 CASSERT(sizeof(setup_buffer) == SETUP_SIZE);
 
-// setup always uses data0; following transactions start with data1;
-// prepare to receive setup token
+// setup always uses data0; prepare to receive setup token
 static
 void
 arm_setup_token(void)
 {
     endpoints[0].toggle[0] = 0;
-    endpoints[0].toggle[1] = BD_FLAGS_DATA;
 
     usb_device_enqueue(0, 0, (byte *)&setup_buffer, sizeof(setup_buffer));
 }
@@ -282,9 +280,6 @@ stall_ep0(void)
 {
     volatile struct bdt *bdt;
 
-    endpoints[0].toggle[0] = 0;
-    endpoints[0].toggle[1] = BD_FLAGS_DATA;
-
     bdt = MYBDT(0, 1, endpoints[0].bdtodd[1]);
     assert(! (TF_LITTLE(bdt->flags) & BD_FLAGS_OWN));
     bdt->flags = TF_LITTLE(BD_FLAGS_OWN|BD_FLAGS_STALL);
@@ -295,14 +290,37 @@ stall_ep0(void)
     bdt->flags = TF_LITTLE(BD_FLAGS_BC_ENC(sizeof(setup_buffer))|BD_FLAGS_OWN|BD_FLAGS_STALL|BD_FLAGS_DTS);
 }
 
-// send the first packet of a control IN data stage from data_buffer
+// send the first packet of a control IN data stage from data_buffer; from
+// then on the host may end the stage at any time, with the OUT status stage
+// (data1) or by giving up on the transfer and sending the next SETUP (data0;
+// USB 2.0 5.5.5, 8.5.3): the OUT bd takes either, so without DTS
 static
 void
 start_control_in(int endpoint)
 {
+    volatile struct bdt *bdt;
+
+    bdt = MYBDT(0, 0, endpoints[0].bdtodd[0]);
+    assert(! (TF_LITTLE(bdt->flags) & BD_FLAGS_OWN));
+    bdt->buffer = (byte *)TF_LITTLE(KVA_TO_PA((int)&setup_buffer));
+    bdt->flags = TF_LITTLE(BD_FLAGS_BC_ENC(sizeof(setup_buffer))|BD_FLAGS_OWN);
+
     // data phase starts with data1
     assert(endpoints[endpoint].toggle[1] == BD_FLAGS_DATA);
     usb_device_enqueue(0, 1, endpoints[endpoint].data_buffer, MIN(endpoints[endpoint].data_length, endpoints[endpoint].packetsize));
+}
+
+// prepare to transfer the IN status stage, and to receive the next SETUP
+// already: a host that gives up on the transfer sends it instead
+static
+void
+start_status_in(void)
+{
+    arm_setup_token();
+
+    // status uses data1
+    assert(endpoints[0].toggle[1] == BD_FLAGS_DATA);
+    usb_device_enqueue(0, 1, NULL, 0);
 }
 
 // answer a standard IN request with the n bytes put in data_buffer, no more
@@ -312,11 +330,7 @@ void
 reply_control_in(int endpoint, int n, uint16 length)
 {
     if (! length) {
-        // status uses data1
-        assert(endpoints[endpoint].toggle[1] == BD_FLAGS_DATA);
-
-        // prepare to transfer status (in the other direction)
-        usb_device_enqueue(0, 1, NULL, 0);
+        start_status_in();
         return;
     }
     endpoints[endpoint].data_pid = TOKEN_IN;
@@ -615,12 +629,12 @@ handle_standard_request(int endpoint, const struct setup *setup, uint16 length)
         return;
     }
 
-    // prepare to transfer status (in the other direction)
-    usb_device_enqueue(0, 1, NULL, 0);
+    start_status_in();
 }
 
 // an EP0 IN or OUT data stage packet completed: continue the data stage,
-// or end it and prepare the status stage
+// or end it; the OUT status stage was prepared with the first IN packet
+// (start_control_in()), the IN status stage is prepared here
 static
 void
 handle_ep0_data(int endpoint, int tx, int pid, int bc)
@@ -642,12 +656,6 @@ handle_ep0_data(int endpoint, int tx, int pid, int bc)
             // the data ended on a packet boundary but is shorter than
             // the host asked for; end it with a zero length packet
             usb_device_enqueue(0, 1, endpoints[endpoint].data_buffer+endpoints[endpoint].data_offset, 0);
-        } else {
-            // status uses data1
-            assert(endpoints[endpoint].toggle[0] == BD_FLAGS_DATA);
-
-            // prepare to transfer status (in the other direction)
-            usb_device_enqueue(0, 0, NULL, 0);
         }
     } else {
         assert(! tx);
@@ -683,11 +691,7 @@ handle_ep0_data(int endpoint, int tx, int pid, int bc)
                 return;
             }
 
-            // status uses data1
-            assert(endpoints[endpoint].toggle[1] == BD_FLAGS_DATA);
-
-            // prepare to transfer status (in the other direction)
-            usb_device_enqueue(0, 1, NULL, 0);
+            start_status_in();
         }
     }
 }
@@ -770,9 +774,19 @@ usb_isr(void)
             setup = (struct setup *)TF_LITTLE((int)PA_TO_KVA((uintptr)bdt->buffer));
             assert((void *)setup == (void *)&setup_buffer);
 
-            // take back the IN bd a rejected request left stalled (it never
-            // completes, so the controller's ping-pong pointer stays put)
+            // take back the IN bd a rejected request left stalled, or one of
+            // a transfer the host gave up on (it never completes, so the
+            // controller's ping-pong pointer stays put)
             MYBDT(0, 1, endpoints[0].bdtodd[1])->flags = 0;
+
+            // the transactions following a setup start with data1, wherever
+            // the last transfer's toggles were left
+            endpoints[0].toggle[0] = BD_FLAGS_DATA;
+            endpoints[0].toggle[1] = BD_FLAGS_DATA;
+
+            // a SET_ADDRESS the host gave up on before its status stage
+            // never takes effect
+            next_address_pending = false;
 
             // unsuspend the usb packet engine
             U1CON &= ~(uint32)_U1CON_TOKBUSY_MASK;
@@ -807,11 +821,7 @@ usb_isr(void)
                         // wLength 0: there is no data stage
                         assert(! length);
 
-                        // status uses data1
-                        assert(endpoints[endpoint].toggle[1] == BD_FLAGS_DATA);
-
-                        // prepare to transfer status (in the other direction)
-                        usb_device_enqueue(0, 1, NULL, 0);
+                        start_status_in();
                     } else {
                         assert(rv > 0);
                         assert(rv <= length);
@@ -819,7 +829,7 @@ usb_isr(void)
                         // prepare to send data, TOKEN_IN(s) will follow
                         endpoints[endpoint].data_pid = TOKEN_IN;
                         endpoints[endpoint].data_length = rv;
-                        usb_device_enqueue(0, 1, endpoints[endpoint].data_buffer, endpoints[endpoint].data_length);
+                        start_control_in(endpoint);
                     }
                 } else {
                     // host is sending data
@@ -836,11 +846,7 @@ usb_isr(void)
                             // a Request Error: STALL the status stage
                             stall_ep0();
                         } else {
-                            // status uses data1
-                            assert(endpoints[endpoint].toggle[1] == BD_FLAGS_DATA);
-
-                            // prepare to transfer status (in the other direction)
-                            usb_device_enqueue(0, 1, NULL, 0);
+                            start_status_in();
                         }
                     }
                 }
@@ -858,10 +864,10 @@ usb_isr(void)
             if (pid == endpoints[endpoint].data_pid && (pid == TOKEN_IN || endpoints[endpoint].data_offset != endpoints[endpoint].data_length)) {
                 assert((char *)data >= (char *)endpoints[endpoint].data_buffer && (char *)data < (char *)endpoints[endpoint].data_buffer+sizeof(endpoints[endpoint].data_buffer));
                 handle_ep0_data(endpoint, tx, pid, bc);
-            // otherwise; we just transferred status, or the host sent an OUT
-            // where we wait for a SETUP, which is dropped
-            } else {
-                assert(data == PA_TO_KVA(0) || (pid == TOKEN_OUT && (void *)data == (void *)&setup_buffer));
+            // otherwise; we just transferred the IN status stage; the next
+            // SETUP is armed already (start_status_in()), and may be here
+            } else if (pid == TOKEN_IN) {
+                assert(data == PA_TO_KVA(0));
 
                 // update our address after status: in the address state a new
                 // address replaces the old one, and 0 returns the device to
@@ -869,6 +875,17 @@ usb_isr(void)
                 if (next_address_pending) {
                     U1ADDR = next_address;
                     next_address_pending = false;
+                }
+            // otherwise; we just transferred the OUT status stage, or the
+            // host sent an OUT where we wait for a SETUP, which is dropped
+            } else {
+                assert((void *)data == (void *)&setup_buffer);
+
+                // the status stage ends the transfer, also before the host
+                // read all the data: take back the IN packet still armed,
+                // but not an IN status stage the host has yet to read
+                if (endpoints[endpoint].data_pid == TOKEN_IN) {
+                    MYBDT(0, 1, endpoints[0].bdtodd[1])->flags = 0;
                 }
 
                 arm_setup_token();
