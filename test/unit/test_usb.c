@@ -14,7 +14,8 @@
 // and vendor data stages kept inside EP0's data_buffer whatever wLength the
 // host sends, the STALL of a standard, class or vendor request the
 // device does not support and of every class or vendor request before the
-// device is configured; and the byte count of a bulk OUT packet that
+// device is configured; a SETUP or an OUT status stage while an IN data or
+// status stage is pending; and the byte count of a bulk OUT packet that
 // usb_isr() hands to cdcacm.
 //
 // usb.c is compiled into this test with the USB controller simulated. The
@@ -187,18 +188,34 @@ stall(int endpoint, int tx)
     TEST_ASSERT_TRUE_MESSAGE(stalled(endpoint, tx), "stall ended before the next SETUP");
 }
 
+// the token on the current descriptor completed: write it back; returns the
+// U1STAT the controller queues for it
+static uint32
+write_back(int endpoint, int tx, int pid, int bc)
+{
+    volatile struct bdt *bd;
+    uint32 stat;
+
+    bd = current_bd(endpoint, tx);
+    bd->flags = BD_FLAGS_BC_ENC(bc)|(bd->flags & BD_FLAGS_DATA)|(pid << 2);
+    stat = (uint32)(endpoint << 4)|(tx ? _U1STAT_DIR_MASK : 0)|(odd_bd[endpoint][tx] ? _U1STAT_PPBI_MASK : 0);
+    odd_bd[endpoint][tx] = ! odd_bd[endpoint][tx];
+    return stat;
+}
+
+static void
+interrupt(uint32 stat)
+{
+    U1STAT = stat;
+    U1IR = _U1IR_TRNIF_MASK;
+    usb_isr();
+}
+
 // the token on the current descriptor completed: write it back and interrupt
 static void
 complete(int endpoint, int tx, int pid, int bc)
 {
-    volatile struct bdt *bd;
-
-    bd = current_bd(endpoint, tx);
-    bd->flags = BD_FLAGS_BC_ENC(bc)|(bd->flags & BD_FLAGS_DATA)|(pid << 2);
-    U1STAT = (uint32)(endpoint << 4)|(tx ? _U1STAT_DIR_MASK : 0)|(odd_bd[endpoint][tx] ? _U1STAT_PPBI_MASK : 0);
-    odd_bd[endpoint][tx] = ! odd_bd[endpoint][tx];
-    U1IR = _U1IR_TRNIF_MASK;
-    usb_isr();
+    interrupt(write_back(endpoint, tx, pid, bc));
 }
 
 // what the device sent for one IN token
@@ -261,6 +278,7 @@ host_out_overlong(int endpoint, const byte *bytes, int length)
 }
 
 // EP0's OUT descriptor takes the next SETUP: 8 bytes into setup_buffer, DATA0
+// or, without DTS, either toggle
 static void
 assert_setup_descriptor(void)
 {
@@ -269,7 +287,7 @@ assert_setup_descriptor(void)
     TEST_ASSERT_TRUE_MESSAGE(armed(0, 0), "no SETUP armed");
     bd = current_bd(0, 0);
     TEST_ASSERT_EQUAL_INT(SETUP_SIZE, BD_FLAGS_BC_DEC(bd->flags));
-    TEST_ASSERT_EQUAL_INT_MESSAGE(0, bd->flags & BD_FLAGS_DATA, "SETUP not armed with DATA0");
+    TEST_ASSERT_FALSE_MESSAGE((bd->flags & BD_FLAGS_DTS) && (bd->flags & BD_FLAGS_DATA), "SETUP not armed with DATA0");
     TEST_ASSERT_EQUAL_PTR(&setup_buffer, bd->buffer);
 }
 
@@ -293,6 +311,23 @@ assert_ep0_stalled(void)
     TEST_ASSERT_TRUE_MESSAGE(stalled(0, 1), "IN not STALLed");
 }
 
+// a SETUP goes into EP0's OUT descriptor; returns the U1STAT of it
+static uint32
+write_back_setup(const struct setup *setup)
+{
+    assert_setup_descriptor();
+    memcpy(current_bd(0, 0)->buffer, setup, sizeof(*setup));
+    U1CON |= _U1CON_TOKBUSY_MASK;  // the controller stops processing tokens after a SETUP
+    return write_back(0, 0, TOKEN_SETUP, SETUP_SIZE);
+}
+
+static void
+interrupt_setup(uint32 stat)
+{
+    interrupt(stat);
+    TEST_ASSERT_FALSE_MESSAGE(U1CON & _U1CON_TOKBUSY_MASK, "token processing not resumed after SETUP");
+}
+
 static void
 host_setup(byte requesttype, byte request, uint16 value, uint16 index, uint16 length)
 {
@@ -303,10 +338,19 @@ host_setup(byte requesttype, byte request, uint16 value, uint16 index, uint16 le
     } else {
         assert_setup_armed();
     }
-    memcpy(current_bd(0, 0)->buffer, &setup, sizeof(setup));
-    U1CON |= _U1CON_TOKBUSY_MASK;  // the controller stops processing tokens after a SETUP
-    complete(0, 0, TOKEN_SETUP, SETUP_SIZE);
-    TEST_ASSERT_FALSE_MESSAGE(U1CON & _U1CON_TOKBUSY_MASK, "token processing not resumed after SETUP");
+    interrupt_setup(write_back_setup(&setup));
+}
+
+// the host gives up on a control transfer whose IN data or status stage is
+// pending, and sends the SETUP of the next one
+static void
+host_setup_abandoning(byte requesttype, byte request, uint16 value, uint16 index, uint16 length)
+{
+    struct setup setup = { requesttype, request, value, index, length };
+
+    TEST_ASSERT_TRUE_MESSAGE(armed(0, 1), "no IN stage pending");
+    TEST_ASSERT_FALSE_MESSAGE(stalled(0, 0), "SETUP armed stalled");
+    interrupt_setup(write_back_setup(&setup));
 }
 
 static void
@@ -342,9 +386,13 @@ data_stage_in(void)
 static void
 status_stage_out(void)
 {
+    int flags;
+
     TEST_ASSERT_TRUE_MESSAGE(armed(0, 0), "no OUT status stage armed");
-    TEST_ASSERT_EQUAL_INT(0, BD_FLAGS_BC_DEC(current_bd(0, 0)->flags));
-    status_data1 = host_out(0, NULL, 0);
+    flags = current_bd(0, 0)->flags;
+    // the device takes a DATA1 packet: it expects that toggle, or either
+    status_data1 = (flags & BD_FLAGS_DATA) || ! (flags & BD_FLAGS_DTS);
+    host_out(0, NULL, 0);
     assert_setup_armed();
 }
 
@@ -1547,6 +1595,225 @@ test_setup_right_after_a_rejection_is_taken(void)
     TEST_ASSERT_EQUAL_UINT32(23, U1ADDR);
 }
 
+// ---- a control transfer the host ends early (USB 2.0 5.5.5, 8.5.3): a host
+// that cancels one or times out sends the next SETUP at any time
+
+// the SETUP of GET_DESCRIPTOR(DEVICE) was taken in place of the rest of the
+// transfer before it: it is answered in full, with its usual toggles, and
+// EP0 takes the transfer after it
+static void
+assert_device_descriptor_follows(void)
+{
+    data_stage_in();
+    TEST_ASSERT_EQUAL_INT(1, npackets);
+    TEST_ASSERT_EQUAL_INT(18, nreply);
+    TEST_ASSERT_EQUAL_MEMORY(device_descriptor, reply, 18);
+    TEST_ASSERT_TRUE(packets[0].data1);
+    status_stage_out();
+    TEST_ASSERT_TRUE(status_data1);
+
+    get_descriptor(CONFIGURATION_DESCRIPTOR, 0, 255);
+    TEST_ASSERT_EQUAL_INT(67, nreply);
+    TEST_ASSERT_TRUE(packets[0].data1);
+    TEST_ASSERT_FALSE(packets[1].data1);
+}
+
+// a SETUP is taken before the first and before the last packet of an IN data
+// stage, of a standard and of a class request, and the packet still armed is
+// not sent in place of the new reply
+static void
+test_setup_during_an_in_data_stage_abandons_it(void)
+{
+    static const struct setup reads[] = {
+        { 0x80, REQUEST_GET_DESCRIPTOR, CONFIGURATION_DESCRIPTOR << 8, 0, 255 },
+        { 0xa1, 0x01 /*GET_ENCAPSULATED_RESPONSE*/, 0, 0, PACKET_SIZE+1 },
+    };
+    const struct setup *s;
+    struct packet packet;
+
+    configure();
+    for (int i = 0; i < (int)LENGTHOF(reads); i++) {
+        s = &reads[i];
+        for (int read = 0; read < 2; read++) {
+            host_setup(s->requesttype, s->request, s->value, s->index, s->length);
+            if (read) {
+                host_in(0, &packet);
+                TEST_ASSERT_EQUAL_INT(PACKET_SIZE, packet.length);
+            }
+            host_setup_abandoning(0x80, REQUEST_GET_DESCRIPTOR, DEVICE_DESCRIPTOR << 8, 0, 18);
+            assert_device_descriptor_follows();
+        }
+    }
+}
+
+// the host read all the data but sends no OUT status stage
+static void
+test_setup_in_place_of_an_out_status_stage_is_taken(void)
+{
+    host_setup(0x80, REQUEST_GET_DESCRIPTOR, CONFIGURATION_DESCRIPTOR << 8, 0, 255);
+    data_stage_in();
+    TEST_ASSERT_EQUAL_INT(67, nreply);
+
+    host_setup(0x80, REQUEST_GET_DESCRIPTOR, DEVICE_DESCRIPTOR << 8, 0, 18);
+    assert_device_descriptor_follows();
+}
+
+// a SETUP is taken while an IN status stage is pending: of a standard and of
+// a class request without a data stage, of reads with wLength 0, and after
+// an OUT data stage
+static void
+test_setup_before_an_in_status_stage_abandons_it(void)
+{
+    static const byte coding[7] = { 0x00, 0xc2, 0x01, 0x00, 1, 2, 7 };  // 115200 2 stop even 7 bit
+    static const struct setup requests[] = {
+        { 0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0 },
+        { 0x80, REQUEST_GET_CONFIGURATION, 0, 0, 0 },
+        { 0x21, 0x22 /*SET_CONTROL_LINE_STATE*/, 3, 0, 0 },
+        { 0xa1, 0x21 /*GET_LINE_CODING*/, 0, 0, 0 },
+        { 0x21, 0x20 /*SET_LINE_CODING*/, 0, 0, sizeof(coding) },
+    };
+    const struct setup *s;
+
+    configure();
+    for (int i = 0; i < (int)LENGTHOF(requests); i++) {
+        s = &requests[i];
+        host_setup(s->requesttype, s->request, s->value, s->index, s->length);
+        if (s->length) {
+            host_out(0, coding, sizeof(coding));
+        }
+        host_setup_abandoning(0x80, REQUEST_GET_DESCRIPTOR, DEVICE_DESCRIPTOR << 8, 0, 18);
+        assert_device_descriptor_follows();
+    }
+}
+
+// a request with an OUT data stage is taken in place of an IN data stage:
+// its data starts with DATA1, whatever toggle the SETUP left behind, and
+// reaches cdcacm
+static void
+test_out_data_stage_after_an_abandoned_in_data_stage_starts_with_data1(void)
+{
+    static const byte coding[7] = { 0x00, 0xc2, 0x01, 0x00, 1, 2, 7 };  // 115200 2 stop even 7 bit
+
+    configure();
+    host_setup(0x80, REQUEST_GET_DESCRIPTOR, CONFIGURATION_DESCRIPTOR << 8, 0, 255);
+    host_setup_abandoning(0x21, 0x20 /*SET_LINE_CODING*/, 0, 0, sizeof(coding));
+    TEST_ASSERT_FALSE_MESSAGE(armed(0, 1), "abandoned IN packet still armed");
+
+    TEST_ASSERT_TRUE_MESSAGE(host_out(0, coding, sizeof(coding)), "OUT data stage not armed with DATA1");
+    TEST_ASSERT_EQUAL_INT(1, control_calls);
+    TEST_ASSERT_EQUAL_INT(sizeof(coding), control_length);
+    TEST_ASSERT_EQUAL_MEMORY(coding, control_data, sizeof(coding));
+    status_stage_in();
+    TEST_ASSERT_TRUE(status_data1);
+}
+
+// a request the device rejects is STALLed as usual in place of a pending IN
+// data or status stage
+static void
+test_rejected_setup_during_an_in_stage_is_stalled(void)
+{
+    host_setup(0x80, REQUEST_GET_DESCRIPTOR, CONFIGURATION_DESCRIPTOR << 8, 0, 255);
+    host_setup_abandoning(0x80, REQUEST_GET_DESCRIPTOR, 6 << 8 /*DEVICE_QUALIFIER*/, 0, 10);
+    assert_stalled_then_recovers(1);
+
+    host_setup(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    host_setup_abandoning(0x00, REQUEST_SET_FEATURE, 1 /*DEVICE_REMOTE_WAKEUP*/, 0, 0);
+    assert_stalled_then_recovers(1);
+}
+
+// a SET_ADDRESS abandoned before its status stage never takes effect, not at
+// the status stage of a later transfer either (USB 2.0 9.4.6)
+static void
+test_set_address_abandoned_before_its_status_stage_is_dropped(void)
+{
+    host_setup(0x00, REQUEST_SET_ADDRESS, 23, 0, 0);
+    host_setup_abandoning(0x00, REQUEST_SET_CONFIGURATION, 1, 0, 0);
+    status_stage_in();
+    TEST_ASSERT_EQUAL_UINT32(0, U1ADDR);
+
+    get_descriptor(DEVICE_DESCRIPTOR, 0, 18);
+    TEST_ASSERT_EQUAL_INT(18, nreply);
+    TEST_ASSERT_EQUAL_UINT32(0, U1ADDR);
+}
+
+// a host may end an IN data stage early with the OUT status stage: the rest
+// of the data is not sent, and EP0 waits for a SETUP
+static void
+test_out_status_stage_during_an_in_data_stage_ends_it(void)
+{
+    struct packet packet;
+
+    for (int read = 0; read < 2; read++) {
+        host_setup(0x80, REQUEST_GET_DESCRIPTOR, CONFIGURATION_DESCRIPTOR << 8, 0, 255);
+        if (read) {
+            host_in(0, &packet);
+        }
+        TEST_ASSERT_TRUE(armed(0, 1));
+        status_stage_out();
+        TEST_ASSERT_TRUE(status_data1);
+
+        host_setup(0x80, REQUEST_GET_DESCRIPTOR, DEVICE_DESCRIPTOR << 8, 0, 18);
+        assert_device_descriptor_follows();
+    }
+}
+
+// an OUT packet where the IN status stage is pending is dropped: it is no
+// status stage, so the address does not change yet, and the IN status stage
+// and the next SETUP still follow
+static void
+test_out_packet_during_an_in_status_stage_is_dropped(void)
+{
+    static const byte forged[SETUP_SIZE] = { 0x21, 0x22 /*SET_CONTROL_LINE_STATE*/, 3, 0, 0, 0, 0, 0 };
+
+    host_setup(0x00, REQUEST_SET_ADDRESS, 23, 0, 0);
+    host_out(0, forged, sizeof(forged));
+    TEST_ASSERT_EQUAL_INT(0, control_calls);
+    TEST_ASSERT_EQUAL_UINT32(0, U1ADDR);
+
+    status_stage_in();
+    TEST_ASSERT_TRUE(status_data1);
+    TEST_ASSERT_EQUAL_UINT32(23, U1ADDR);
+
+    get_descriptor(DEVICE_DESCRIPTOR, 0, 18);
+    TEST_ASSERT_EQUAL_INT(18, nreply);
+}
+
+// the controller queues completed tokens: an IN packet and the SETUP after
+// it may both have completed before the isr runs for the first of them, and
+// the SETUP received must survive that
+static void
+test_setup_completed_before_the_isr_saw_the_in_packet_is_taken(void)
+{
+    static const struct setup device = { 0x80, REQUEST_GET_DESCRIPTOR, DEVICE_DESCRIPTOR << 8, 0, 18 };
+    uint32 in;
+    uint32 setup;
+
+    // an IN status stage, which also takes effect
+    host_setup(0x00, REQUEST_SET_ADDRESS, 23, 0, 0);
+    in = write_back(0, 1, TOKEN_IN, 0);
+    setup = write_back_setup(&device);
+    interrupt(in);
+    interrupt_setup(setup);
+    TEST_ASSERT_EQUAL_UINT32(23, U1ADDR);
+    assert_device_descriptor_follows();
+
+    // a packet in the middle of an IN data stage
+    host_setup(0x80, REQUEST_GET_DESCRIPTOR, CONFIGURATION_DESCRIPTOR << 8, 0, 255);
+    in = write_back(0, 1, TOKEN_IN, PACKET_SIZE);
+    setup = write_back_setup(&device);
+    interrupt(in);
+    interrupt_setup(setup);
+    assert_device_descriptor_follows();
+
+    // the last packet of an IN data stage
+    host_setup(0x80, REQUEST_GET_DESCRIPTOR, DEVICE_DESCRIPTOR << 8, 0, 18);
+    in = write_back(0, 1, TOKEN_IN, 18);
+    setup = write_back_setup(&device);
+    interrupt(in);
+    interrupt_setup(setup);
+    assert_device_descriptor_follows();
+}
+
 // SET_CONFIGURATION(0) returns the device to the address state: cdcacm is
 // detached, and the request is acknowledged; SET_CONFIGURATION(1) attaches
 // it again
@@ -2177,6 +2444,15 @@ main(void)
     RUN_TEST(test_unsupported_out_requests_with_data_stall_their_status_stage);
     RUN_TEST(test_class_requests_unconfigured_are_stalled);
     RUN_TEST(test_setup_right_after_a_rejection_is_taken);
+    RUN_TEST(test_setup_during_an_in_data_stage_abandons_it);
+    RUN_TEST(test_setup_in_place_of_an_out_status_stage_is_taken);
+    RUN_TEST(test_setup_before_an_in_status_stage_abandons_it);
+    RUN_TEST(test_out_data_stage_after_an_abandoned_in_data_stage_starts_with_data1);
+    RUN_TEST(test_rejected_setup_during_an_in_stage_is_stalled);
+    RUN_TEST(test_set_address_abandoned_before_its_status_stage_is_dropped);
+    RUN_TEST(test_out_status_stage_during_an_in_data_stage_ends_it);
+    RUN_TEST(test_out_packet_during_an_in_status_stage_is_dropped);
+    RUN_TEST(test_setup_completed_before_the_isr_saw_the_in_packet_is_taken);
     RUN_TEST(test_set_configuration_0_detaches_cdcacm);
     RUN_TEST(test_set_configuration_restarts_bulk_out_at_data0);
     RUN_TEST(test_set_configuration_again_restarts_bulk_in_at_data0);

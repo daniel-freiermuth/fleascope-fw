@@ -64,6 +64,15 @@ All notable changes to the firmware are documented here.
   characters. Line editing and its echo are unchanged.
 
 ### Fixed
+- **USB: the device takes a new control request while one is unfinished.** After a request it
+  waited for the host to read the whole reply or the status stage before it could receive the
+  next SETUP, so when a host cancelled a control transfer or timed out midway, later control
+  requests could go unanswered until a bus reset. A SETUP is now taken at any time during a
+  reply or before an IN status stage and replaces the unfinished transfer (USB 2.0 5.5.5,
+  8.5.3); a SET_ADDRESS cut off that way does not take effect. A host may also end a reply
+  early with the status stage. Covered by `test_setup_during_an_in_data_stage_abandons_it`,
+  `test_setup_before_an_in_status_stage_abandons_it` and
+  `test_out_status_stage_during_an_in_data_stage_ends_it` in `test/unit/test_usb.c`.
 - **USB: the console answers again after the host suspends and resumes the device.** The
   bus going idle (USB suspend) detached the console until the next SET_CONFIGURATION, which a
   host does not send after a resume (the device keeps its configuration, USB 2.0 9.1.1.6). After
